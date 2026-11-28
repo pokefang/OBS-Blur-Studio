@@ -1,0 +1,282 @@
+// Power Blur shaders for OBS Studio.
+//
+// Every technique reads premultiplied alpha and writes premultiplied alpha,
+// which is what libobs keeps in its render targets. Blurring premultiplied
+// colour avoids dark fringes around transparent edges.
+
+#define MAX_GAUSS_TAPS 24
+#define DIR_TAPS 16
+
+uniform float4x4 ViewProj;
+
+// Primary input of the current pass.
+uniform texture2d image;
+// Blurred copy, read only by the Composite technique.
+uniform texture2d blurred;
+
+// Size of one texel of `image`, in UV units.
+uniform float2 texel;
+
+// Blur parameters.
+// Gaussian: per-tap step in UV units along one axis.
+// Directional: distance between taps in UV units along the blur angle.
+uniform float2 blur_dir;
+uniform float sigma;
+uniform int gauss_taps;
+
+// Power window, all lengths in output pixels.
+uniform float2 frame_size;
+uniform float2 mask_center;
+uniform float2 mask_half;
+uniform float2 mask_rot;       // cos(angle), sin(angle)
+uniform float mask_round;      // corner radius for the rectangle
+uniform float feather_in;      // soft falloff inside the edge
+uniform float feather_out;     // soft falloff outside the edge
+uniform int mask_shape;        // 0 rectangle, 1 ellipse
+uniform int mask_mode;         // 0 off (full frame), 1 inside, 2 outside
+
+// Setup overlay colours (straight alpha, linear light).
+uniform float4 overlay_edge;
+uniform float4 overlay_ring;
+
+sampler_state linearClamp {
+	Filter    = Linear;
+	AddressU  = Clamp;
+	AddressV  = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+// ---------------------------------------------------------------------------
+// Down and up sampling (dual filter style)
+// ---------------------------------------------------------------------------
+
+// Halves the resolution. `texel` is the source texel size. Four bilinear taps
+// one source texel away from the destination centre cover a 4x4 block with
+// equal weight, which removes aliasing before the Gaussian runs.
+float4 PSDown(VertData v_in) : TARGET
+{
+	float2 o = texel;
+	float4 c = image.Sample(linearClamp, v_in.uv + float2(-o.x, -o.y));
+	c += image.Sample(linearClamp, v_in.uv + float2(o.x, -o.y));
+	c += image.Sample(linearClamp, v_in.uv + float2(-o.x, o.y));
+	c += image.Sample(linearClamp, v_in.uv + float2(o.x, o.y));
+	return c * 0.25;
+}
+
+// Doubles the resolution. `texel` is the source (smaller) texel size. A small
+// tent keeps the bilinear diamond pattern out of large blurs.
+float4 PSUp(VertData v_in) : TARGET
+{
+	float2 o = texel * 0.5;
+	float4 c = image.Sample(linearClamp, v_in.uv + float2(-o.x, -o.y));
+	c += image.Sample(linearClamp, v_in.uv + float2(o.x, -o.y));
+	c += image.Sample(linearClamp, v_in.uv + float2(-o.x, o.y));
+	c += image.Sample(linearClamp, v_in.uv + float2(o.x, o.y));
+	return c * 0.25;
+}
+
+// ---------------------------------------------------------------------------
+// Separable Gaussian, one axis per pass
+// ---------------------------------------------------------------------------
+
+// Uses the linear sampling trick: one bilinear fetch covers two texels, so
+// MAX_GAUSS_TAPS texels per side cost half as many fetches.
+float4 PSGaussian(VertData v_in) : TARGET
+{
+	float4 sum = image.Sample(linearClamp, v_in.uv);
+	float wsum = 1.0;
+	float inv2s2 = 1.0 / (2.0 * max(sigma * sigma, 0.0001));
+
+	for (int i = 1; i <= MAX_GAUSS_TAPS; i += 2) {
+		if (i > gauss_taps)
+			break;
+
+		float fa = float(i);
+		float fb = fa + 1.0;
+		float wa = exp(-fa * fa * inv2s2);
+		float wb = exp(-fb * fb * inv2s2);
+		float w = wa + wb;
+		float off = (fa * wa + fb * wb) / w;
+
+		sum += image.Sample(linearClamp, v_in.uv + blur_dir * off) * w;
+		sum += image.Sample(linearClamp, v_in.uv - blur_dir * off) * w;
+		wsum += 2.0 * w;
+	}
+
+	return sum / wsum;
+}
+
+// ---------------------------------------------------------------------------
+// Directional (motion style) blur
+// ---------------------------------------------------------------------------
+
+// A box of DIR_TAPS samples centred on the pixel. Run twice, first with a fine
+// step and then with a step DIR_TAPS times larger, the two boxes combine into
+// one continuous line of DIR_TAPS * DIR_TAPS positions at the cost of
+// 2 * DIR_TAPS fetches.
+float4 PSDirectional(VertData v_in) : TARGET
+{
+	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+	float centre = (float(DIR_TAPS) - 1.0) * 0.5;
+
+	for (int i = 0; i < DIR_TAPS; i++) {
+		float t = float(i) - centre;
+		sum += image.Sample(linearClamp, v_in.uv + blur_dir * t);
+	}
+
+	return sum / float(DIR_TAPS);
+}
+
+// ---------------------------------------------------------------------------
+// Power window
+// ---------------------------------------------------------------------------
+
+float sd_round_box(float2 p, float2 b, float r)
+{
+	float2 q = abs(p) - b + float2(r, r);
+	return length(max(q, float2(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// Close approximation of the signed distance to an ellipse. Exact on the axes
+// and good enough near the edge, which is where the feather lives.
+float sd_ellipse(float2 p, float2 ab)
+{
+	float2 r = max(ab, float2(0.001, 0.001));
+	float k0 = length(p / r);
+	float k1 = length(p / (r * r));
+	return (k1 > 0.00001) ? (k0 * (k0 - 1.0) / k1) : -min(r.x, r.y);
+}
+
+// Signed distance in pixels: negative inside the shape, positive outside.
+float mask_distance(float2 px)
+{
+	float2 d = px - mask_center;
+	float2 p = float2(d.x * mask_rot.x + d.y * mask_rot.y,
+			  -d.x * mask_rot.y + d.y * mask_rot.x);
+
+	if (mask_shape == 1)
+		return sd_ellipse(p, mask_half);
+
+	return sd_round_box(p, mask_half, mask_round);
+}
+
+// Resolve style softness: fully on at `feather_in` pixels inside the edge,
+// fully off at `feather_out` pixels outside it.
+float mask_weight(float d)
+{
+	float a = -feather_in;
+	float b = feather_out;
+
+	if (b - a < 0.0001)
+		return (d <= 0.0) ? 1.0 : 0.0;
+
+	return 1.0 - smoothstep(a, b, d);
+}
+
+float blur_amount_at(float2 uv)
+{
+	if (mask_mode == 0)
+		return 1.0;
+
+	float m = mask_weight(mask_distance(uv * frame_size));
+	return (mask_mode == 2) ? (1.0 - m) : m;
+}
+
+// Mixes the sharp input with the blurred copy through the power window.
+float4 PSComposite(VertData v_in) : TARGET
+{
+	float4 sharp = image.Sample(linearClamp, v_in.uv);
+	float4 soft = blurred.Sample(linearClamp, v_in.uv);
+	return lerp(sharp, soft, blur_amount_at(v_in.uv));
+}
+
+// Antialiased line of about 1.5 px centred on distance `at`.
+float ring(float d, float at)
+{
+	return 1.0 - saturate(abs(d - at) - 0.75);
+}
+
+// Shape outline plus the inner and outer feather rings, drawn on top of the
+// final image. Output is premultiplied.
+float4 PSOverlay(VertData v_in) : TARGET
+{
+	float d = mask_distance(v_in.uv * frame_size);
+
+	float edge = ring(d, 0.0) * overlay_edge.a;
+	float soft = 0.0;
+	if (feather_in > 0.5)
+		soft = max(soft, ring(d, -feather_in));
+	if (feather_out > 0.5)
+		soft = max(soft, ring(d, feather_out));
+	soft *= overlay_ring.a;
+
+	float a = max(edge, soft);
+	float3 rgb = (edge >= soft) ? overlay_edge.rgb : overlay_ring.rgb;
+	return float4(rgb * a, a);
+}
+
+technique Down
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSDown(v_in);
+	}
+}
+
+technique Up
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSUp(v_in);
+	}
+}
+
+technique Gaussian
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSGaussian(v_in);
+	}
+}
+
+technique Directional
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSDirectional(v_in);
+	}
+}
+
+technique Composite
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSComposite(v_in);
+	}
+}
+
+technique Overlay
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSOverlay(v_in);
+	}
+}

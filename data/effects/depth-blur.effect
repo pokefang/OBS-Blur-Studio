@@ -112,12 +112,20 @@ float refined_depth(float2 uv, float3 guide)
 	return sum / wsum;
 }
 
-// Blur radius in pixels for a depth: none inside the focus range, rising
-// over `falloff` to max_coc.
+// Blur radius in pixels for a depth, shaped like a real lens. The model
+// gives relative inverse depth (disparity), and a thin lens blurs in direct
+// proportion to the disparity distance from the focus plane, so the blur
+// grows linearly past the focus range. A short quadratic knee softens the
+// start, and a soft shoulder eases into max_coc instead of hitting a ceiling.
+// Scaled so the blur is about 90% of max_coc at x = falloff, like before.
 float coc_for(float d)
 {
 	float x = abs(d - focus) - focus_range;
-	return max_coc * smoothstep(0.0, max(falloff, 0.001), x);
+	float t = max(x, 0.0) / max(falloff, 0.001);
+	const float knee = 0.4;
+	const float scale = 3.4;
+	float lin = scale * (t < 2.0 * knee ? t * t / (4.0 * knee) : t - knee);
+	return max_coc * lin / sqrt(1.0 + lin * lin);
 }
 
 // Writes blur radius and depth at the gather resolution.
@@ -177,7 +185,7 @@ float4 PSComposite(VertData v_in) : TARGET
 
 	if (view_mode == 0) {
 		float4 soft = blurred.Sample(linearClamp, v_in.uv);
-		return lerp(sharp, soft, smoothstep(0.5, 2.0, coc));
+		return lerp(sharp, soft, smoothstep(0.25, 4.0, coc));
 	}
 
 	// Near is white. Output is linear and gets sRGB encoded, so decode the
@@ -185,7 +193,7 @@ float4 PSComposite(VertData v_in) : TARGET
 	float g = pow(1.0 - d, 2.2);
 	float3 rgb = float3(g, g, g);
 	if (view_mode == 2) {
-		float sharpness = 1.0 - smoothstep(0.5, 2.0, coc);
+		float sharpness = 1.0 - smoothstep(0.25, 4.0, coc);
 		rgb = lerp(rgb * 0.6, float3(0.05, 0.6, 0.15) + rgb * 0.4, sharpness);
 	}
 	return float4(rgb, 1.0);

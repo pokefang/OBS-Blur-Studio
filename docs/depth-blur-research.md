@@ -1,0 +1,37 @@
+# Depth-driven blur: research notes (2026-11-28)
+
+## Recommendation
+Prototype with **Depth Anything V2 Small** as Apple's Core ML fp16 model, called from a small Objective-C++ file in this plugin.
+
+- Run inference on a worker thread at about 256 to 518 px and about 15 fps.
+- Read frames back through a `gs_stagesurface` ring so OBS never waits on the GPU.
+- Upload depth as a texture, smooth it over time and upsample it edge-aware on the GPU.
+- Drive a new variable-radius blur pass from it: focus distance, focus range, falloff.
+
+## Verified facts
+- **Apple Core ML model:** [apple/coreml-depth-anything-v2-small](https://huggingface.co/apple/coreml-depth-anything-v2-small).
+  - License apache-2.0. 24.8M parameters.
+  - fp16 package 49.8 MB. fp32 package 99.2 MB.
+  - Latency (small-float16, Neural Engine): M1 Max 32.80 ms, M3 Max 24.58 ms.
+  - The model input size is not stated. Evaluation images were stretched to 518x396.
+- **Model licenses:** [Depth-Anything-V2 README](https://github.com/DepthAnything/Depth-Anything-V2): "Small model is under the Apache-2.0 license. Base/Large/Giant models are under the CC-BY-NC-4.0 license." Use Small only for anything we might sell.
+
+## Unverified leads
+- **Depth Anything 3 Small:** reportedly Apache-2.0. A community Core ML conversion exists, with no latency figure.
+- **Video Depth Anything Small:** Apache-2.0, and likely less flicker. Its speed is unknown, so test it second.
+- **Apple Depth Pro:** too slow for live use, and not under an open-source license. Skip it.
+- **obs-backgroundremoval:** v1.1.0 added a depth-based focal blur, and the current tree may have dropped it. It is GPL-3.0, so read it for ideas but don't copy code.
+- **Existing plugins:** no dedicated OBS depth-of-field plugin built on Depth Anything was found.
+
+## Blur technique (from general knowledge)
+- Convert depth to a signed circle of confusion: focus distance, a focus range as a dead zone, and a falloff curve.
+- Blur with a gather disc (Vogel or golden-angle, 16 to 32 taps at half resolution).
+  - Weight each tap by `min(tap_CoC, centre_CoC)`, or reject taps that are in front of the centre and sharper, so sharp edges don't bleed.
+- Cheap first version: pick between the existing pre-blurred levels per pixel by circle of confusion.
+- Flicker: smooth over time, and normalize each frame's depth range with a slowly moving percentile min and max.
+
+## Open questions
+1. Real latency on this Mac at 252, 392 and 518 px, Neural Engine vs GPU, and the effect on OBS GPU load.
+2. Does DA3 Small or Video Depth Anything flicker less enough to justify the work?
+3. Windows path: ONNX Runtime with DirectML, same Small weights. Check the ONNX mirror's license.
+4. The plugin is GPL-2.0 today (it uses code from OBS's obs-scene.c). Is that OK for how you plan to distribute it?

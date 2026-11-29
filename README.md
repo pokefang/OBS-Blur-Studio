@@ -5,9 +5,9 @@ One video filter, **Power Blur** (`power_blur_filter`), that blurs a source, a w
 - **Blur type:** Gaussian or Directional (motion style, with an angle).
 - **Blur amount:** 0 to 100 px. Stays fast at large amounts (see [Performance](#performance)).
 - **Power window:** rectangle (with corner roundness) or circle/ellipse, with center, size, rotation, inner and outer feather, and Invert. Off blurs the whole frame. Inverted blurs outside the shape, which gives a blur vignette.
-- **Mask overlay:** draws the shape outline and feather rings for setup.
+- **Setup outline:** shows the window edge, its feather rings and its center while you adjust it, and stays off the live picture.
 
-Status: prelaunch. Compiles and links against libobs, and the shaders pass the real libobs effect parser and GLSL/HLSL compilers, but it has not yet been run inside OBS. See [Verification](#verification).
+Status: prelaunch. See [Verification](#verification).
 
 ## Install on macOS
 
@@ -29,13 +29,13 @@ You need Xcode command line tools, CMake and SIMDe (`brew install cmake simde`),
 
 ```sh
 git clone --depth 1 --filter=blob:none --sparse https://github.com/obsproject/obs-studio.git ~/src/obs-studio
-git -C ~/src/obs-studio sparse-checkout set libobs
+git -C ~/src/obs-studio sparse-checkout set libobs frontend/api
 
 cmake -S . -B build -DOBS_SOURCE_DIR=$HOME/src/obs-studio
 cmake --build build
 ```
 
-The bundle lands in `build/obs-power-blur.plugin`. With OBS installed at `/Applications/OBS.app` it links against `libobs.framework` inside the app (override with `-DOBS_APP_PATH=...`). Without OBS.app it links with `-undefined dynamic_lookup`, so libobs symbols are resolved when OBS loads the plugin.
+The bundle lands in `build/obs-power-blur.plugin`. With OBS installed at `/Applications/OBS.app` it links against `libobs.framework` and `obs-frontend-api.dylib` inside the app (override with `-DOBS_APP_PATH=...`). Without OBS.app it links with `-undefined dynamic_lookup`, so libobs symbols are resolved when OBS loads the plugin.
 
 If you have an OBS development install (obs-deps, a Linux `libobs-dev` package, or an OBS build tree on `CMAKE_PREFIX_PATH`), CMake finds `libobs` itself and `OBS_SOURCE_DIR` is not needed. On Linux the plugin installs to `lib/obs-plugins` and its data to `share/obs/obs-plugins/obs-power-blur`.
 
@@ -70,7 +70,25 @@ What this reproduces from a normal scene render: position, rotation, scale, boun
 - **Invert:** blur outside the shape instead of inside.
 - Unchecking **Power window** blurs the whole frame.
 
-**Show mask overlay** draws the edge (white) and the two feather rings (blue). It is drawn into the filter's output, so **it shows on stream and in recordings**. Turn it off when you are done.
+### Outline
+
+The first setting in the group. It draws a light line with a dark halo, so it reads on bright and dark footage:
+
+- a solid line on the shape edge,
+- dashed lines on the inner and outer feather rings (only when that feather is set),
+- a small cross at the center, turned with the shape.
+
+| Outline | When it shows |
+| --- | --- |
+| While adjusting (default) | While this filter's settings are open (the Filters window or its properties), and for 2 seconds after the last change to any window setting or after the settings close, then it fades out over about half a second. Hidden while OBS is live, see below. |
+| Always | All the time, including on stream and in recordings. A warning says so when you pick it. |
+| Off | Never. Use it to judge the final look with the settings open. |
+
+**Live means** streaming, recording (also while paused), replay buffer or virtual camera is running. While live, While adjusting hides the outline on any source that is in Program. A source that is only in the Studio Mode preview, or not in Program at all, still shows it, so you can set up the next shot while live. The settings show a note when you open them live.
+
+Line width follows the size of the filtered frame (one unit per 540 px of its shorter side), so it looks the same wherever the frame is shown fitted to a view, such as the Filters window or a full canvas preview. A filter cannot know how large a view draws it, so a small source in a large canvas shows thinner lines.
+
+Older settings with **Show mask overlay** checked open as Outline: Always, unchecked as While adjusting.
 
 ## Performance
 
@@ -94,16 +112,20 @@ All of these apply to **Layers below** only, because of the manual item renderin
 
 General limits:
 
+- **Outline and live detection** use the OBS frontend: stream, recording, replay buffer and virtual camera. Outputs that other plugins start on their own (for example NDI or extra RTMP outputs) are not seen, so While adjusting can still show the outline on them. Use Off when such an output is running.
+- The outline is part of the filter's picture. libobs has no way to draw something only on the preview, which is why it hides instead while live.
+
 - The scRGB (`GS_CS_709_SCRGB`) colour space is not requested. Sources in it are converted to extended 709 by OBS first, which is what the built-in filters do too.
 - The ellipse uses a close approximation of the distance to its edge, so feather rings on very stretched ellipses are slightly uneven in width.
 
 ## Verification
 
-What has been checked so far, on macOS arm64 without OBS installed:
+What has been checked so far, on macOS arm64:
 
-- **C:** `clang -fsyntax-only` with `-Wall -Wextra -Wshadow -Wconversion -Wmissing-prototypes` against the libobs headers of OBS 33.0.3 and obs-studio `master`: no warnings. CMake builds the `.plugin` bundle with `-undefined dynamic_lookup`.
+- **C:** `clang -fsyntax-only` with `-Wall -Wextra -Wshadow -Wconversion -Wmissing-prototypes` against the libobs headers of OBS 33.0.3 and obs-studio `master`: no warnings. CMake builds the `.plugin` bundle linked against `/Applications/OBS.app` (OBS 33.0.3), with no warnings.
 - **Shaders:** `tools/effect-check/check.sh /path/to/obs-studio` builds a harness from the real libobs effect parser and OpenGL shader translator, parses `data/effects/power-blur.effect` exactly as OBS does, then compiles every stage with `glslangValidator`: the GLSL OBS runs on macOS and Linux, and an approximation of the Direct3D 11 HLSL OBS runs on Windows (glslang's HLSL front end, not Microsoft's fxc). Needs `brew install glslang simde`, and a checkout with `libobs`, `libobs-opengl` and `deps/glad`.
-- **Not yet checked:** loading in OBS, the visual result, and the Windows build.
+- **In OBS:** the blur was tried in OBS 33.0.3 on macOS. The setup outline has not been tried in OBS yet.
+- **Not yet checked:** the Windows build.
 
 ## Layout
 
@@ -113,7 +135,8 @@ cmake/obsconfig.h.in      stand-in for the header an OBS build generates
 src/plugin-main.c         module entry, registers the filter
 src/power-blur-filter.c   the filter: settings, properties, render passes
 src/scene-items.c/.h      Layers below: draws scene items like libobs does
-data/effects/power-blur.effect   shaders (down, up, Gaussian, directional, composite, overlay)
+src/live-state.c/.h       knows when OBS is streaming, recording or similar
+data/effects/power-blur.effect   shaders (down, up, Gaussian, directional, composite, outline)
 data/locale/en-US.ini     all interface text
 tools/effect-check/       shader check without OBS
 preview/                  interface preview (separate work)

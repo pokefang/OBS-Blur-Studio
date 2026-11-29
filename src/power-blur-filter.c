@@ -14,9 +14,12 @@
 #include <graphics/vec2.h>
 #include <graphics/vec4.h>
 #include <util/bmem.h>
+#include <util/platform.h>
+#include <util/threading.h>
 
 #include <math.h>
 
+#include "live-state.h"
 #include "scene-items.h"
 
 /* ------------------------------------------------------------------------- */
@@ -39,8 +42,11 @@
 #define S_FEATHER_IN "feather_inner"
 #define S_FEATHER_OUT "feather_outer"
 #define S_INVERT "invert"
-#define S_OVERLAY "show_overlay"
-#define S_OVERLAY_WARNING "overlay_warning"
+#define S_OUTLINE "outline"
+#define S_OUTLINE_ALWAYS_WARNING "outline_always_warning"
+#define S_OUTLINE_LIVE_INFO "outline_live_info"
+/* Replaced by S_OUTLINE, read once to migrate old settings. */
+#define S_LEGACY_OVERLAY "show_overlay"
 
 #define T_(s) obs_module_text(s)
 
@@ -60,6 +66,12 @@ enum mask_shape {
 	SHAPE_ELLIPSE = 1,
 };
 
+enum outline_mode {
+	OUTLINE_ADJUSTING = 0,
+	OUTLINE_ALWAYS = 1,
+	OUTLINE_OFF = 2,
+};
+
 /* Must match the shader. */
 #define MAX_GAUSS_TAPS 24
 #define DIR_TAPS 16
@@ -71,9 +83,59 @@ enum mask_shape {
 #define SIGMA_PER_LEVEL 3.0f
 #define MAX_LEVELS 5
 
-/* Overlay colours, straight alpha in linear light. */
-static const struct vec4 overlay_edge_color = {{{1.0f, 1.0f, 1.0f, 0.9f}}};
-static const struct vec4 overlay_ring_color = {{{0.25f, 0.6f, 1.0f, 0.75f}}};
+/* Outline look: a light line on a dark halo, straight alpha, linear light. */
+static const struct vec4 outline_core_color = {{{0.95f, 0.95f, 0.95f, 1.0f}}};
+static const struct vec4 outline_halo_color = {{{0.0f, 0.0f, 0.0f, 0.6f}}};
+/* One line unit per this many pixels of the frame's shorter side, so the
+ * outline looks the same on screen whenever the frame is shown fitted. */
+#define OUTLINE_UNIT_DIVISOR 540.0f
+
+/* While adjusting: how long the outline stays after the last change or after
+ * the properties close, then how long it takes to fade out. */
+#define OUTLINE_HOLD_NS 2000000000ULL
+#define OUTLINE_FADE_NS 600000000ULL
+
+/*
+ * State shared between a filter and the property views showing it. A view
+ * can outlive the filter (or the other way round), so it is reference
+ * counted and reaches the filter only through a weak reference.
+ */
+struct pb_shared {
+	volatile long refs;
+	volatile long open_views;
+	volatile long long closed_ns;
+	obs_weak_source_t *weak_filter;
+};
+
+static struct pb_shared *shared_create(obs_source_t *filter)
+{
+	struct pb_shared *sh = bzalloc(sizeof(*sh));
+	sh->refs = 1;
+	sh->weak_filter = obs_source_get_weak_source(filter);
+	return sh;
+}
+
+static void shared_addref(struct pb_shared *sh)
+{
+	os_atomic_inc_long(&sh->refs);
+}
+
+static void shared_release(struct pb_shared *sh)
+{
+	if (sh && os_atomic_dec_long(&sh->refs) == 0) {
+		obs_weak_source_release(sh->weak_filter);
+		bfree(sh);
+	}
+}
+
+/* Called when a property view of this filter goes away. */
+static void shared_view_closed(void *param)
+{
+	struct pb_shared *sh = param;
+	os_atomic_dec_long(&sh->open_views);
+	sh->closed_ns = (long long)os_gettime_ns();
+	shared_release(sh);
+}
 
 struct power_blur {
 	obs_source_t *context;
@@ -94,8 +156,10 @@ struct power_blur {
 	gs_eparam_t *p_feather_out;
 	gs_eparam_t *p_mask_shape;
 	gs_eparam_t *p_mask_mode;
-	gs_eparam_t *p_overlay_edge;
-	gs_eparam_t *p_overlay_ring;
+	gs_eparam_t *p_outline_unit;
+	gs_eparam_t *p_outline_alpha;
+	gs_eparam_t *p_outline_core;
+	gs_eparam_t *p_outline_halo;
 
 	enum gs_color_format format;
 	gs_texrender_t *source_tr;
@@ -105,6 +169,11 @@ struct power_blur {
 	gs_texrender_t *up[MAX_LEVELS];
 
 	struct pb_item_renderer items;
+	struct pb_shared *shared;
+
+	/* Last time a power window setting changed, 0 for never. */
+	volatile long long changed_ns;
+	bool updated_once;
 
 	/* Settings */
 	enum blur_target target;
@@ -123,17 +192,11 @@ struct power_blur {
 	float feather_in;
 	float feather_out;
 	bool invert;
-	bool overlay;
+	enum outline_mode outline;
 };
 
 /* ------------------------------------------------------------------------- */
 /* Helpers                                                                    */
-
-static obs_scene_t *parent_scene(const struct power_blur *f)
-{
-	obs_source_t *parent = obs_filter_get_parent(f->context);
-	return parent ? obs_group_or_scene_from_source(parent) : NULL;
-}
 
 static void destroy_texrenders(struct power_blur *f)
 {
@@ -173,10 +236,22 @@ static inline uint32_t level_size(uint32_t size, int level)
 	return s ? s : 1;
 }
 
+/*
+ * Values for one blur pass. libobs clears every effect parameter when a
+ * technique ends, and the OpenGL backend logs any parameter a pass uses but
+ * nobody set. So each pass sets all of its parameters right before it runs.
+ */
+struct pass_params {
+	struct vec2 texel;
+	struct vec2 dir;
+	float sigma;
+	int taps;
+};
+
 /* Runs one full screen pass of `tech` from `src` into `tr`. Blending must be
  * off and framebuffer sRGB on before calling. */
 static gs_texture_t *run_pass(struct power_blur *f, gs_texrender_t *tr, gs_texture_t *src, uint32_t cx, uint32_t cy,
-			      const char *tech, enum gs_color_space space)
+			      const char *tech, enum gs_color_space space, const struct pass_params *pp)
 {
 	gs_texrender_reset(tr);
 	if (!gs_texrender_begin_with_color_space(tr, cx, cy, space))
@@ -188,6 +263,10 @@ static gs_texture_t *run_pass(struct power_blur *f, gs_texrender_t *tr, gs_textu
 	gs_ortho(0.0f, (float)cx, 0.0f, (float)cy, -100.0f, 100.0f);
 
 	gs_effect_set_texture_srgb(f->p_image, src);
+	gs_effect_set_vec2(f->p_texel, &pp->texel);
+	gs_effect_set_vec2(f->p_blur_dir, &pp->dir);
+	gs_effect_set_float(f->p_sigma, pp->sigma);
+	gs_effect_set_int(f->p_gauss_taps, pp->taps);
 	while (gs_effect_loop(f->effect, tech))
 		gs_draw_sprite(src, 0, cx, cy);
 
@@ -206,12 +285,11 @@ static gs_texture_t *blur_gaussian(struct power_blur *f, gs_texture_t *src, uint
 		levels++;
 
 	gs_texture_t *tex = src;
-	struct vec2 texel;
+	struct pass_params pp = {0};
 
 	for (int l = 1; l <= levels && tex; l++) {
-		vec2_set(&texel, 1.0f / (float)level_size(w, l - 1), 1.0f / (float)level_size(h, l - 1));
-		gs_effect_set_vec2(f->p_texel, &texel);
-		tex = run_pass(f, f->down[l], tex, level_size(w, l), level_size(h, l), "Down", space);
+		vec2_set(&pp.texel, 1.0f / (float)level_size(w, l - 1), 1.0f / (float)level_size(h, l - 1));
+		tex = run_pass(f, f->down[l], tex, level_size(w, l), level_size(h, l), "Down", space, &pp);
 	}
 	if (!tex)
 		return NULL;
@@ -237,24 +315,20 @@ static gs_texture_t *blur_gaussian(struct power_blur *f, gs_texture_t *src, uint
 	if (taps > MAX_GAUSS_TAPS)
 		taps = MAX_GAUSS_TAPS;
 
-	struct vec2 dir;
-	gs_effect_set_float(f->p_sigma, s);
-	gs_effect_set_int(f->p_gauss_taps, taps);
+	pp.sigma = s;
+	pp.taps = taps;
 
-	vec2_set(&dir, 1.0f / (float)lw, 0.0f);
-	gs_effect_set_vec2(f->p_blur_dir, &dir);
-	tex = run_pass(f, f->pass_a, tex, lw, lh, "Gaussian", space);
+	vec2_set(&pp.dir, 1.0f / (float)lw, 0.0f);
+	tex = run_pass(f, f->pass_a, tex, lw, lh, "Gaussian", space, &pp);
 	if (!tex)
 		return NULL;
 
-	vec2_set(&dir, 0.0f, 1.0f / (float)lh);
-	gs_effect_set_vec2(f->p_blur_dir, &dir);
-	tex = run_pass(f, f->pass_b, tex, lw, lh, "Gaussian", space);
+	vec2_set(&pp.dir, 0.0f, 1.0f / (float)lh);
+	tex = run_pass(f, f->pass_b, tex, lw, lh, "Gaussian", space, &pp);
 
 	for (int l = levels - 1; l >= 0 && tex; l--) {
-		vec2_set(&texel, 1.0f / (float)level_size(w, l + 1), 1.0f / (float)level_size(h, l + 1));
-		gs_effect_set_vec2(f->p_texel, &texel);
-		tex = run_pass(f, f->up[l], tex, level_size(w, l), level_size(h, l), "Up", space);
+		vec2_set(&pp.texel, 1.0f / (float)level_size(w, l + 1), 1.0f / (float)level_size(h, l + 1));
+		tex = run_pass(f, f->up[l], tex, level_size(w, l), level_size(h, l), "Up", space, &pp);
 	}
 
 	return tex;
@@ -272,17 +346,15 @@ static gs_texture_t *blur_directional(struct power_blur *f, gs_texture_t *src, u
 	const float uy = sinf(rad) / (float)h;
 	const float fine = length / (float)(DIR_TAPS * DIR_TAPS);
 	const float coarse = length / (float)DIR_TAPS;
-	struct vec2 dir;
+	struct pass_params pp = {0};
 
-	vec2_set(&dir, ux * fine, uy * fine);
-	gs_effect_set_vec2(f->p_blur_dir, &dir);
-	gs_texture_t *tex = run_pass(f, f->pass_a, src, w, h, "Directional", space);
+	vec2_set(&pp.dir, ux * fine, uy * fine);
+	gs_texture_t *tex = run_pass(f, f->pass_a, src, w, h, "Directional", space, &pp);
 	if (!tex)
 		return NULL;
 
-	vec2_set(&dir, ux * coarse, uy * coarse);
-	gs_effect_set_vec2(f->p_blur_dir, &dir);
-	return run_pass(f, f->pass_b, tex, w, h, "Directional", space);
+	vec2_set(&pp.dir, ux * coarse, uy * coarse);
+	return run_pass(f, f->pass_b, tex, w, h, "Directional", space, &pp);
 }
 
 static gs_texture_t *blur_texture(struct power_blur *f, gs_texture_t *src, uint32_t w, uint32_t h,
@@ -301,7 +373,8 @@ static gs_texture_t *blur_texture(struct power_blur *f, gs_texture_t *src, uint3
 	return out;
 }
 
-static void set_mask_params(struct power_blur *f, uint32_t w, uint32_t h)
+/* Sets the power window and outline parameters for Composite and Outline. */
+static void set_mask_params(struct power_blur *f, uint32_t w, uint32_t h, float outline_alpha)
 {
 	const float fw = (float)w;
 	const float fh = (float)h;
@@ -310,11 +383,14 @@ static void set_mask_params(struct power_blur *f, uint32_t w, uint32_t h)
 	const float hy = f->height * 0.005f * fh;
 	const float small_half = hx < hy ? hx : hy;
 	const float rad = RAD(f->rotation);
+	float unit = short_side / OUTLINE_UNIT_DIVISOR;
 	struct vec2 v;
 	int mode = 0;
 
 	if (f->window)
 		mode = f->invert ? 2 : 1;
+	if (unit < 1.0f)
+		unit = 1.0f;
 
 	vec2_set(&v, fw, fh);
 	gs_effect_set_vec2(f->p_frame_size, &v);
@@ -329,28 +405,65 @@ static void set_mask_params(struct power_blur *f, uint32_t w, uint32_t h)
 	gs_effect_set_float(f->p_feather_out, f->feather_out * 0.01f * short_side);
 	gs_effect_set_int(f->p_mask_shape, (int)f->shape);
 	gs_effect_set_int(f->p_mask_mode, mode);
-	gs_effect_set_vec4(f->p_overlay_edge, &overlay_edge_color);
-	gs_effect_set_vec4(f->p_overlay_ring, &overlay_ring_color);
+	gs_effect_set_float(f->p_outline_unit, unit);
+	gs_effect_set_float(f->p_outline_alpha, outline_alpha);
+	gs_effect_set_vec4(f->p_outline_core, &outline_core_color);
+	gs_effect_set_vec4(f->p_outline_halo, &outline_halo_color);
 }
 
-/* Draws a technique over the current target with premultiplied blending. */
+/* Draws a technique over the current target with premultiplied blending.
+ * Sets every parameter the technique reads, since a previous technique
+ * leaves them all cleared. */
 static void draw_output(struct power_blur *f, const char *tech, gs_texture_t *sharp, gs_texture_t *soft, uint32_t w,
-			uint32_t h)
+			uint32_t h, float outline_alpha)
 {
 	gs_blend_state_push();
 	gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
 	const bool previous = gs_framebuffer_srgb_enabled();
 	gs_enable_framebuffer_srgb(true);
 
+	set_mask_params(f, w, h, outline_alpha);
 	gs_effect_set_texture_srgb(f->p_image, sharp);
-	if (soft)
-		gs_effect_set_texture_srgb(f->p_blurred, soft);
+	gs_effect_set_texture_srgb(f->p_blurred, soft ? soft : sharp);
 
 	while (gs_effect_loop(f->effect, tech))
 		gs_draw_sprite(sharp, 0, w, h);
 
 	gs_enable_framebuffer_srgb(previous);
 	gs_blend_state_pop();
+}
+
+/* How visible the setup outline is right now, 0 to 1. */
+static float outline_visibility(const struct power_blur *f, obs_source_t *parent)
+{
+	if (!f->window || f->outline == OUTLINE_OFF)
+		return 0.0f;
+	if (f->outline == OUTLINE_ALWAYS)
+		return 1.0f;
+
+	/* Never on a live picture. A source that is only in the Studio Mode
+	 * preview (or not shown in Program at all) is not live. */
+	if (pb_live_state_active() && obs_source_active(parent))
+		return 0.0f;
+
+	if (os_atomic_load_long(&f->shared->open_views) > 0)
+		return 1.0f;
+
+	long long last = f->changed_ns;
+	if (f->shared->closed_ns > last)
+		last = f->shared->closed_ns;
+	if (last <= 0)
+		return 0.0f;
+
+	uint64_t now = os_gettime_ns();
+	if (now <= (uint64_t)last)
+		return 1.0f;
+	uint64_t age = now - (uint64_t)last;
+	if (age <= OUTLINE_HOLD_NS)
+		return 1.0f;
+	if (age >= OUTLINE_HOLD_NS + OUTLINE_FADE_NS)
+		return 0.0f;
+	return 1.0f - (float)(age - OUTLINE_HOLD_NS) / (float)OUTLINE_FADE_NS;
 }
 
 /* Renders the filter's input (the source, or the whole scene) to a texture. */
@@ -415,9 +528,35 @@ static const char *pb_get_name(void *type_data)
 	return T_("PowerBlur");
 }
 
+/* The settings that move or reshape the power window. */
+struct window_state {
+	bool window;
+	enum mask_shape shape;
+	float values[8];
+	bool invert;
+};
+
+static void get_window_state(const struct power_blur *f, struct window_state *ws)
+{
+	memset(ws, 0, sizeof(*ws));
+	ws->window = f->window;
+	ws->shape = f->shape;
+	ws->values[0] = f->center_x;
+	ws->values[1] = f->center_y;
+	ws->values[2] = f->width;
+	ws->values[3] = f->height;
+	ws->values[4] = f->rotation;
+	ws->values[5] = f->roundness;
+	ws->values[6] = f->feather_in;
+	ws->values[7] = f->feather_out;
+	ws->invert = f->invert;
+}
+
 static void pb_update(void *data, obs_data_t *settings)
 {
 	struct power_blur *f = data;
+	struct window_state before, after;
+	get_window_state(f, &before);
 
 	f->target = (enum blur_target)obs_data_get_int(settings, S_TARGET);
 	f->layer_id = (int64_t)obs_data_get_int(settings, S_LAYER);
@@ -435,7 +574,14 @@ static void pb_update(void *data, obs_data_t *settings)
 	f->feather_in = (float)obs_data_get_double(settings, S_FEATHER_IN);
 	f->feather_out = (float)obs_data_get_double(settings, S_FEATHER_OUT);
 	f->invert = obs_data_get_bool(settings, S_INVERT);
-	f->overlay = obs_data_get_bool(settings, S_OVERLAY);
+	f->outline = (enum outline_mode)obs_data_get_int(settings, S_OUTLINE);
+
+	/* Show the outline for a moment after any window change, but not for
+	 * the first update, which only loads saved settings. */
+	get_window_state(f, &after);
+	if (f->updated_once && memcmp(&before, &after, sizeof(before)) != 0)
+		f->changed_ns = (long long)os_gettime_ns();
+	f->updated_once = true;
 }
 
 static void pb_destroy(void *data)
@@ -448,6 +594,7 @@ static void pb_destroy(void *data)
 	gs_effect_destroy(f->effect);
 	obs_leave_graphics();
 
+	shared_release(f->shared);
 	bfree(f);
 }
 
@@ -455,7 +602,17 @@ static void *pb_create(obs_data_t *settings, obs_source_t *context)
 {
 	struct power_blur *f = bzalloc(sizeof(*f));
 	f->context = context;
+	f->shared = shared_create(context);
 	pb_item_renderer_init(&f->items);
+
+	/* Older settings had a "Show mask overlay" checkbox that always drew. */
+	if (obs_data_has_user_value(settings, S_LEGACY_OVERLAY)) {
+		if (!obs_data_has_user_value(settings, S_OUTLINE))
+			obs_data_set_int(settings, S_OUTLINE,
+					 obs_data_get_bool(settings, S_LEGACY_OVERLAY) ? OUTLINE_ALWAYS
+										   : OUTLINE_ADJUSTING);
+		obs_data_erase(settings, S_LEGACY_OVERLAY);
+	}
 
 	char *path = obs_module_file("effects/power-blur.effect");
 	char *errors = NULL;
@@ -491,8 +648,10 @@ static void *pb_create(obs_data_t *settings, obs_source_t *context)
 	GET_PARAM(p_feather_out, "feather_out");
 	GET_PARAM(p_mask_shape, "mask_shape");
 	GET_PARAM(p_mask_mode, "mask_mode");
-	GET_PARAM(p_overlay_edge, "overlay_edge");
-	GET_PARAM(p_overlay_ring, "overlay_ring");
+	GET_PARAM(p_outline_unit, "outline_unit");
+	GET_PARAM(p_outline_alpha, "outline_alpha");
+	GET_PARAM(p_outline_core, "outline_core");
+	GET_PARAM(p_outline_halo, "outline_halo");
 #undef GET_PARAM
 
 	pb_update(f, settings);
@@ -512,8 +671,8 @@ static void pb_render(void *data, gs_effect_t *effect)
 	}
 
 	const bool blur = f->amount >= 0.25f;
-	const bool overlay = f->overlay && f->window;
-	if (!blur && !overlay) {
+	const float outline = outline_visibility(f, parent);
+	if (!blur && outline <= 0.0f) {
 		obs_source_skip_video_filter(f->context);
 		return;
 	}
@@ -568,12 +727,13 @@ static void pb_render(void *data, gs_effect_t *effect)
 	}
 
 	if (sharp) {
+		/* Each pass sets its own parameters (see struct pass_params),
+		 * including the window parameters in draw_output(). */
 		gs_texture_t *soft = blur ? blur_texture(f, sharp, w, h, space) : NULL;
 		if (!soft)
 			soft = sharp;
 
-		set_mask_params(f, w, h);
-		draw_output(f, "Composite", sharp, soft, w, h);
+		draw_output(f, "Composite", sharp, soft, w, h, outline);
 
 		if (mode == TARGET_BELOW) {
 			/* The chosen layer and everything above it, drawn
@@ -585,8 +745,8 @@ static void pb_render(void *data, gs_effect_t *effect)
 			gs_blend_state_pop();
 		}
 
-		if (overlay)
-			draw_output(f, "Overlay", sharp, NULL, w, h);
+		if (outline > 0.0f)
+			draw_output(f, "Outline", sharp, NULL, w, h, outline);
 	}
 
 	if (mode == TARGET_BELOW)
@@ -608,31 +768,41 @@ static enum gs_color_space pb_get_color_space(void *data, size_t count, const en
 /* ------------------------------------------------------------------------- */
 /* Properties                                                                 */
 
-static bool layer_exists(struct power_blur *f, int64_t id)
+/* The filter a property view belongs to, with a reference, or NULL. */
+static obs_source_t *props_filter(obs_properties_t *props)
 {
-	obs_scene_t *scene = f ? parent_scene(f) : NULL;
-	if (!scene || id <= 0)
-		return false;
-	/* Returns a borrowed pointer, nothing to release. */
-	return obs_scene_find_sceneitem_by_id(scene, id) != NULL;
+	struct pb_shared *sh = obs_properties_get_param(props);
+	return sh ? obs_weak_source_get_source(sh->weak_filter) : NULL;
+}
+
+static obs_scene_t *filter_parent_scene(obs_source_t *filter)
+{
+	obs_source_t *parent = filter ? obs_filter_get_parent(filter) : NULL;
+	return parent ? obs_group_or_scene_from_source(parent) : NULL;
 }
 
 static bool refresh_visibility(obs_properties_t *props, obs_property_t *p, obs_data_t *settings)
 {
 	UNUSED_PARAMETER(p);
-	struct power_blur *f = obs_properties_get_param(props);
-	const bool on_scene = f && parent_scene(f) != NULL;
-	const bool below = on_scene && obs_data_get_int(settings, S_TARGET) == TARGET_BELOW;
+	obs_source_t *filter = props_filter(props);
+	obs_scene_t *scene = filter_parent_scene(filter);
+	const bool below = scene && obs_data_get_int(settings, S_TARGET) == TARGET_BELOW;
 	const int64_t layer = (int64_t)obs_data_get_int(settings, S_LAYER);
+	/* obs_scene_find_sceneitem_by_id returns a borrowed pointer. */
+	const bool missing = below && layer > 0 && !obs_scene_find_sceneitem_by_id(scene, layer);
+	const long long outline = obs_data_get_int(settings, S_OUTLINE);
 
 	obs_property_set_visible(obs_properties_get(props, S_LAYER), below);
-	obs_property_set_visible(obs_properties_get(props, S_LAYER_MISSING),
-				 below && layer > 0 && !layer_exists(f, layer));
+	obs_property_set_visible(obs_properties_get(props, S_LAYER_MISSING), missing);
 	obs_property_set_visible(obs_properties_get(props, S_ANGLE),
 				 obs_data_get_int(settings, S_TYPE) == TYPE_DIRECTIONAL);
 	obs_property_set_visible(obs_properties_get(props, S_ROUNDNESS),
 				 obs_data_get_int(settings, S_SHAPE) == SHAPE_RECTANGLE);
-	obs_property_set_visible(obs_properties_get(props, S_OVERLAY_WARNING), obs_data_get_bool(settings, S_OVERLAY));
+	obs_property_set_visible(obs_properties_get(props, S_OUTLINE_ALWAYS_WARNING), outline == OUTLINE_ALWAYS);
+	obs_property_set_visible(obs_properties_get(props, S_OUTLINE_LIVE_INFO),
+				 outline == OUTLINE_ADJUSTING && pb_live_state_active());
+
+	obs_source_release(filter);
 	return true;
 }
 
@@ -673,9 +843,16 @@ static obs_properties_t *pb_properties(void *data)
 {
 	struct power_blur *f = data;
 	obs_properties_t *props = obs_properties_create();
-	obs_properties_set_param(props, f, NULL);
 
-	obs_scene_t *scene = f ? parent_scene(f) : NULL;
+	/* Count open views so While adjusting can show the outline while the
+	 * filter's settings are on screen. */
+	if (f) {
+		shared_addref(f->shared);
+		os_atomic_inc_long(&f->shared->open_views);
+		obs_properties_set_param(props, f->shared, shared_view_closed);
+	}
+
+	obs_scene_t *scene = f ? filter_parent_scene(f->context) : NULL;
 	obs_property_t *p;
 
 	/* Target */
@@ -713,6 +890,18 @@ static obs_properties_t *pb_properties(void *data)
 	/* Power window, a checkable group: unchecked blurs the whole frame. */
 	obs_properties_t *win = obs_properties_create();
 
+	p = obs_properties_add_list(win, S_OUTLINE, T_("PowerBlur.Outline"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(p, T_("PowerBlur.Outline.Adjusting"), OUTLINE_ADJUSTING);
+	obs_property_list_add_int(p, T_("PowerBlur.Outline.Always"), OUTLINE_ALWAYS);
+	obs_property_list_add_int(p, T_("PowerBlur.Outline.Off"), OUTLINE_OFF);
+	obs_property_set_long_description(p, T_("PowerBlur.Outline.Description"));
+	obs_property_set_modified_callback(p, refresh_visibility);
+
+	p = obs_properties_add_text(win, S_OUTLINE_ALWAYS_WARNING, T_("PowerBlur.Outline.AlwaysWarning"), OBS_TEXT_INFO);
+	obs_property_text_set_info_type(p, OBS_TEXT_INFO_WARNING);
+	p = obs_properties_add_text(win, S_OUTLINE_LIVE_INFO, T_("PowerBlur.Outline.LiveInfo"), OBS_TEXT_INFO);
+	obs_property_text_set_info_type(p, OBS_TEXT_INFO_NORMAL);
+
 	p = obs_properties_add_list(win, S_SHAPE, T_("PowerBlur.Shape"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(p, T_("PowerBlur.Shape.Rectangle"), SHAPE_RECTANGLE);
 	obs_property_list_add_int(p, T_("PowerBlur.Shape.Ellipse"), SHAPE_ELLIPSE);
@@ -738,12 +927,6 @@ static obs_properties_t *pb_properties(void *data)
 	obs_property_set_long_description(p, T_("PowerBlur.Feather.Description"));
 	obs_properties_add_bool(win, S_INVERT, T_("PowerBlur.Invert"));
 
-	p = obs_properties_add_bool(win, S_OVERLAY, T_("PowerBlur.ShowOverlay"));
-	obs_property_set_long_description(p, T_("PowerBlur.ShowOverlay.Description"));
-	obs_property_set_modified_callback(p, refresh_visibility);
-	p = obs_properties_add_text(win, S_OVERLAY_WARNING, T_("PowerBlur.ShowOverlay.Warning"), OBS_TEXT_INFO);
-	obs_property_text_set_info_type(p, OBS_TEXT_INFO_WARNING);
-
 	p = obs_properties_add_group(props, S_WINDOW, T_("PowerBlur.Window"), OBS_GROUP_CHECKABLE, win);
 	obs_property_set_long_description(p, T_("PowerBlur.Window.Description"));
 
@@ -768,7 +951,7 @@ static void pb_defaults(obs_data_t *settings)
 	obs_data_set_default_double(settings, S_FEATHER_IN, 0.0);
 	obs_data_set_default_double(settings, S_FEATHER_OUT, 5.0);
 	obs_data_set_default_bool(settings, S_INVERT, false);
-	obs_data_set_default_bool(settings, S_OVERLAY, false);
+	obs_data_set_default_int(settings, S_OUTLINE, OUTLINE_ADJUSTING);
 }
 
 struct obs_source_info power_blur_filter = {

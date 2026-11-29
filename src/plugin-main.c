@@ -10,6 +10,8 @@
 
 #include <obs-module.h>
 
+#include "live-state.h"
+
 #ifndef PLUGIN_VERSION
 #define PLUGIN_VERSION "0.0.0"
 #endif
@@ -27,6 +29,12 @@ MODULE_EXPORT const char *obs_module_description(void)
 bool obs_module_load(void)
 {
 	obs_register_source(&power_blur_filter);
+	pb_live_state_init();
 	blog(LOG_INFO, "[power-blur] loaded version %s", PLUGIN_VERSION);
 	return true;
+}
+
+void obs_module_unload(void)
+{
+	pb_live_state_free();
 }

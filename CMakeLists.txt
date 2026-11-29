@@ -10,6 +10,8 @@ add_library(${PROJECT_NAME} MODULE
   src/power-blur-filter.c
   src/scene-items.c
   src/scene-items.h
+  src/live-state.c
+  src/live-state.h
 )
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE PLUGIN_VERSION="${PROJECT_VERSION}")
@@ -31,7 +33,8 @@ endif()
 find_package(libobs QUIET CONFIG)
 
 if(TARGET OBS::libobs)
-  target_link_libraries(${PROJECT_NAME} PRIVATE OBS::libobs)
+  find_package(obs-frontend-api REQUIRED CONFIG)
+  target_link_libraries(${PROJECT_NAME} PRIVATE OBS::libobs OBS::obs-frontend-api)
 else()
   set(OBS_SOURCE_DIR "" CACHE PATH "obs-studio source checkout, used for the libobs headers")
   if(NOT EXISTS "${OBS_SOURCE_DIR}/libobs/obs-module.h")
@@ -49,7 +52,16 @@ else()
     message(FATAL_ERROR "SIMDe headers not found. Install them with: brew install simde")
   endif()
 
+  # The frontend API header moved in OBS 31.
+  find_path(OBS_FRONTEND_API_INCLUDE_DIR obs-frontend-api.h
+    PATHS "${OBS_SOURCE_DIR}/frontend/api" "${OBS_SOURCE_DIR}/UI/obs-frontend-api"
+    NO_DEFAULT_PATH)
+  if(NOT OBS_FRONTEND_API_INCLUDE_DIR)
+    message(FATAL_ERROR "obs-frontend-api.h not found in OBS_SOURCE_DIR. Check out frontend/api too (see README.md).")
+  endif()
+
   target_include_directories(${PROJECT_NAME} PRIVATE
+    "${OBS_FRONTEND_API_INCLUDE_DIR}"
     "${OBS_SOURCE_DIR}/libobs"
     "${CMAKE_CURRENT_BINARY_DIR}/generated"
     "${SIMDE_INCLUDE_DIR}")
@@ -58,8 +70,9 @@ else()
     set(OBS_APP_PATH "/Applications/OBS.app" CACHE PATH "OBS.app to link libobs.framework from")
     set(_obs_frameworks "${OBS_APP_PATH}/Contents/Frameworks")
     if(EXISTS "${_obs_frameworks}/libobs.framework")
-      message(STATUS "Linking against ${_obs_frameworks}/libobs.framework")
-      target_link_options(${PROJECT_NAME} PRIVATE "-F${_obs_frameworks}" "-Wl,-framework,libobs")
+      message(STATUS "Linking against libobs.framework and obs-frontend-api in ${_obs_frameworks}")
+      target_link_options(${PROJECT_NAME} PRIVATE "-F${_obs_frameworks}" "-Wl,-framework,libobs"
+        "${_obs_frameworks}/obs-frontend-api.dylib")
     else()
       message(WARNING
         "OBS.app not found at ${OBS_APP_PATH}. Linking with -undefined dynamic_lookup, "
@@ -68,7 +81,8 @@ else()
     endif()
   else()
     find_library(LIBOBS_LIBRARY NAMES obs libobs REQUIRED)
-    target_link_libraries(${PROJECT_NAME} PRIVATE "${LIBOBS_LIBRARY}")
+    find_library(OBS_FRONTEND_API_LIBRARY NAMES obs-frontend-api REQUIRED)
+    target_link_libraries(${PROJECT_NAME} PRIVATE "${LIBOBS_LIBRARY}" "${OBS_FRONTEND_API_LIBRARY}")
   endif()
 endif()
 

@@ -35,9 +35,11 @@ uniform float feather_out;     // soft falloff outside the edge
 uniform int mask_shape;        // 0 rectangle, 1 ellipse
 uniform int mask_mode;         // 0 off (full frame), 1 inside, 2 outside
 
-// Setup overlay colours (straight alpha, linear light).
-uniform float4 overlay_edge;
-uniform float4 overlay_ring;
+// Setup outline.
+uniform float outline_unit;    // line unit in output pixels
+uniform float outline_alpha;   // 0 to 1, for the fade out
+uniform float4 outline_core;   // light line, straight alpha, linear light
+uniform float4 outline_halo;   // dark halo around it
 
 sampler_state linearClamp {
 	Filter    = Linear;
@@ -159,17 +161,26 @@ float sd_ellipse(float2 p, float2 ab)
 	return (k1 > 0.00001) ? (k0 * (k0 - 1.0) / k1) : -min(r.x, r.y);
 }
 
-// Signed distance in pixels: negative inside the shape, positive outside.
-float mask_distance(float2 px)
+// Pixel position in the shape's own frame: centred and unrotated.
+float2 mask_local(float2 px)
 {
 	float2 d = px - mask_center;
-	float2 p = float2(d.x * mask_rot.x + d.y * mask_rot.y,
-			  -d.x * mask_rot.y + d.y * mask_rot.x);
+	return float2(d.x * mask_rot.x + d.y * mask_rot.y,
+		      -d.x * mask_rot.y + d.y * mask_rot.x);
+}
 
+// Signed distance in pixels: negative inside the shape, positive outside.
+float shape_distance(float2 p)
+{
 	if (mask_shape == 1)
 		return sd_ellipse(p, mask_half);
 
 	return sd_round_box(p, mask_half, mask_round);
+}
+
+float mask_distance(float2 px)
+{
+	return shape_distance(mask_local(px));
 }
 
 // Resolve style softness: fully on at `feather_in` pixels inside the edge,
@@ -202,29 +213,80 @@ float4 PSComposite(VertData v_in) : TARGET
 	return lerp(sharp, soft, blur_amount_at(v_in.uv));
 }
 
-// Antialiased line of about 1.5 px centred on distance `at`.
-float ring(float d, float at)
+// ---------------------------------------------------------------------------
+// Setup outline
+// ---------------------------------------------------------------------------
+
+#define TWO_PI 6.28318530718
+
+// Coverage of an antialiased line `hw` pixels either side of x = 0.
+float line_cov(float x, float hw)
 {
-	return 1.0 - saturate(abs(d - at) - 0.75);
+	return saturate(hw + 0.5 - abs(x));
 }
 
-// Shape outline plus the inner and outer feather rings, drawn on top of the
-// final image. Output is premultiplied.
-float4 PSOverlay(VertData v_in) : TARGET
+// 1 on a dash, 0 in a gap, for a ring `offset` pixels outside the edge.
+float dash_on(float2 p, float offset, float dash)
 {
-	float d = mask_distance(v_in.uv * frame_size);
+	float phase;
 
-	float edge = ring(d, 0.0) * overlay_edge.a;
-	float soft = 0.0;
-	if (feather_in > 0.5)
-		soft = max(soft, ring(d, -feather_in));
-	if (feather_out > 0.5)
-		soft = max(soft, ring(d, feather_out));
-	soft *= overlay_ring.a;
+	if (mask_shape == 1) {
+		// Whole number of dashes around the ellipse, so no seam.
+		float mean_r = max(0.5 * (mask_half.x + mask_half.y) + offset, 1.0);
+		float n = max(4.0, floor(TWO_PI * mean_r / (2.0 * dash) + 0.5));
+		phase = frac(atan2(p.y, p.x) / TWO_PI * n);
+	} else {
+		// Dashes run along whichever side of the box is nearest.
+		float along = (abs(p.x) - mask_half.x > abs(p.y) - mask_half.y) ? p.y : p.x;
+		phase = frac(along / (2.0 * dash));
+	}
 
-	float a = max(edge, soft);
-	float3 rgb = (edge >= soft) ? overlay_edge.rgb : overlay_ring.rgb;
-	return float4(rgb * a, a);
+	return (phase < 0.5) ? 1.0 : 0.0;
+}
+
+// Solid shape edge, dashed inner and outer feather rings and a centre cross:
+// a light line with a dark halo so it reads on any footage. Line widths
+// scale with `outline_unit`. Output is premultiplied.
+float4 PSOutline(VertData v_in) : TARGET
+{
+	float2 p = mask_local(v_in.uv * frame_size);
+	float d = shape_distance(p);
+
+	float u = outline_unit;
+	float core_hw = 0.75 * u;
+	float halo_hw = core_hw + u;
+	float ring_core_hw = 0.5 * u;
+	float ring_halo_hw = ring_core_hw + u;
+	float dash = 6.0 * u;
+
+	float core = line_cov(d, core_hw);
+	float halo = line_cov(d, halo_hw);
+
+	if (feather_in > 2.0 * u) {
+		float on = dash_on(p, -feather_in, dash);
+		core = max(core, line_cov(d + feather_in, ring_core_hw) * on);
+		halo = max(halo, line_cov(d + feather_in, ring_halo_hw) * on);
+	}
+	if (feather_out > 2.0 * u) {
+		float on = dash_on(p, feather_out, dash);
+		core = max(core, line_cov(d - feather_out, ring_core_hw) * on);
+		halo = max(halo, line_cov(d - feather_out, ring_halo_hw) * on);
+	}
+
+	float arm = 8.0 * u;
+	float cross_core = max(line_cov(p.y, core_hw) * line_cov(p.x, arm),
+			       line_cov(p.x, core_hw) * line_cov(p.y, arm));
+	float cross_halo = max(line_cov(p.y, halo_hw) * line_cov(p.x, arm + u),
+			       line_cov(p.x, halo_hw) * line_cov(p.y, arm + u));
+	core = max(core, cross_core);
+	halo = max(halo, cross_halo);
+
+	float ac = core * outline_core.a;
+	float ah = halo * outline_halo.a;
+	float3 rgb = outline_core.rgb * ac + outline_halo.rgb * ah * (1.0 - ac);
+	float a = ac + ah * (1.0 - ac);
+
+	return float4(rgb, a) * outline_alpha;
 }
 
 technique Down
@@ -272,11 +334,11 @@ technique Composite
 	}
 }
 
-technique Overlay
+technique Outline
 {
 	pass
 	{
 		vertex_shader = VSDefault(v_in);
-		pixel_shader  = PSOverlay(v_in);
+		pixel_shader  = PSOutline(v_in);
 	}
 }

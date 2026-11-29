@@ -31,7 +31,7 @@ Prototype with **Depth Anything V2 Small** as Apple's Core ML fp16 model, called
 - Flicker: smooth over time, and normalize each frame's depth range with a slowly moving percentile min and max.
 
 ## Open questions
-1. Real latency on this Mac at 252, 392 and 518 px, Neural Engine vs GPU, and the effect on OBS GPU load.
+1. Answered 2026-11-28 on an Apple M4: the model's input is fixed at 518x392, so other sizes need a re-export. Neural Engine 23.0 ms, GPU 43.9 ms, all units 23.7 ms, CPU 53.4 ms (`tools/depth-bench/run.sh`). Effect on OBS GPU load in the app is still open.
 2. Does DA3 Small or Video Depth Anything flicker less enough to justify the work?
 3. Windows path: ONNX Runtime with DirectML, same Small weights. Check the ONNX mirror's license.
 4. The plugin is GPL-2.0 today (it uses code from OBS's obs-scene.c). Is that OK for how you plan to distribute it?

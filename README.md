@@ -7,6 +7,8 @@ One video filter, **Power Blur** (`power_blur_filter`), that blurs a source, a w
 - **Power window:** rectangle (with corner roundness) or circle/ellipse, with center, size, rotation, inner and outer feather, and Invert. Off blurs the whole frame. Inverted blurs outside the shape, which gives a blur vignette.
 - **Setup outline:** shows the window edge, its feather rings and its center while you adjust it, and stays off the live picture.
 
+On macOS there is a second filter, **Depth Blur** (`depth_blur_filter`): fake depth of field from a depth model, see [Depth Blur](#depth-blur-macos).
+
 Status: prelaunch. See [Verification](#verification).
 
 ## Install on macOS
@@ -40,6 +42,14 @@ The bundle lands in `build/obs-power-blur.plugin`. With OBS installed at `/Appli
 If you have an OBS development install (obs-deps, a Linux `libobs-dev` package, or an OBS build tree on `CMAKE_PREFIX_PATH`), CMake finds `libobs` itself and `OBS_SOURCE_DIR` is not needed. On Linux the plugin installs to `lib/obs-plugins` and its data to `share/obs/obs-plugins/obs-power-blur`.
 
 Release builds are not signed or notarized yet.
+
+Depth Blur needs the depth model, which is not in git (about 50 MB). Fetch it once before building; the build compiles it and puts it in the bundle:
+
+```sh
+tools/fetch-depth-model.sh
+```
+
+Without it the plugin still builds (CMake warns), and Depth Blur passes the picture through.
 
 ## How each Blur target works
 
@@ -96,9 +106,41 @@ Older settings with **Show mask overlay** checked open as Outline: Always, unche
 - **Directional:** two passes of 16 taps at full resolution. The first pass uses a fine step and the second a step 16 times larger, which together give an even 256 position line for 32 texture reads per pixel.
 - Blurring happens in linear light on premultiplied alpha, so transparent edges do not darken.
 
+## Depth Blur (macOS)
+
+Blurs what is near or far, like a shallow depth of field, from a depth map that Apple's Core ML build of [Depth Anything V2 Small](https://huggingface.co/apple/coreml-depth-anything-v2-small) (Apache-2.0) works out from each frame. Put it on a camera, any source or a scene.
+
+| Setting | What it does |
+| --- | --- |
+| View | Result, Depth map (near white, far black: what the model sees) or Focus zones (the depth map with the sharp part in green). |
+| Focus | Nearest subject (default: everything from the nearest thing to the subject stays sharp, good for a face cam), Center of the frame, or Manual. |
+| Focus distance | Manual only. 0% is the nearest thing in the frame, 100% the farthest. |
+| Focus range | How far either side of the focus distance stays fully sharp. |
+| Falloff | How far past the range the blur takes to reach Max blur. |
+| Max blur | Largest blur radius, 0 to 64 px. |
+| Smoothing | Steadies depth over time against flicker; big changes still follow quickly. |
+| Run the model on | Neural Engine (default), GPU or Automatic. |
+
+How it works:
+
+- The model runs on its own thread at up to 30 depth maps a second, on a 518 x 392 copy of the frame. The render thread reads that copy back through a ring of three staging surfaces, so it never waits for the GPU or the model. Depth lags the picture by a few frames.
+- Depth is relative, so each depth map is stretched between its 2nd and 98th percentile, and those move slowly. Focus percentages are of that range, not of metres.
+- The depth map is upsampled with the full resolution picture as a guide (joint bilateral), so depth edges follow outlines instead of the model's coarse grid.
+- The blur gathers a disc of each pixel's own radius at half resolution (or smaller for big blurs). A sharp subject never smears into the blurred background behind it.
+
+Measured on an Apple M4 (`tools/depth-bench/run.sh`), 518 x 392, mean of 50 frames: Neural Engine 23.0 ms, all compute units 23.7 ms, GPU 43.9 ms, CPU only 53.4 ms. The first load on a Mac compiles the model for the Neural Engine, which takes about 6 seconds; later loads take well under a second. Until it is loaded the filter passes the picture through.
+
+Depth Blur limits (prototype):
+
+- Depth is a guess from one picture. Mirrors, glass, screens and flat posters can come out at the wrong depth.
+- The frame is stretched to the model's 4:3 input, so very wide or tall sources lose some depth detail.
+- A blurred foreground object keeps a crisp silhouette against a sharp background: the blur does not spread past its own edge yet.
+- Changing Run the model on waits for the old model to finish loading, which can hold the settings window for a few seconds the first time.
+- macOS only. A Windows version would need another runtime (for example ONNX Runtime with DirectML).
+
 ## Known limits
 
-All of these apply to **Layers below** only, because of the manual item rendering described above. This layer and All layers use the normal filter path and have none of them.
+These Power Blur limits apply to **Layers below** only, because of the manual item rendering described above. This layer and All layers use the normal filter path and have none of them.
 
 - **Show and hide transitions** on scene items do not play. Items appear and disappear at once.
 - **Filters above Power Blur** in the scene's own filter list are skipped (filters below it still apply), because the scene's normal render is bypassed.
@@ -125,6 +167,7 @@ What has been checked so far, on macOS arm64:
 - **C:** `clang -fsyntax-only` with `-Wall -Wextra -Wshadow -Wconversion -Wmissing-prototypes` against the libobs headers of OBS 33.0.3 and obs-studio `master`: no warnings. CMake builds the `.plugin` bundle linked against `/Applications/OBS.app` (OBS 33.0.3), with no warnings.
 - **Shaders:** `tools/effect-check/check.sh /path/to/obs-studio` builds a harness from the real libobs effect parser and OpenGL shader translator, parses `data/effects/power-blur.effect` exactly as OBS does, then compiles every stage with `glslangValidator`: the GLSL OBS runs on macOS and Linux, and an approximation of the Direct3D 11 HLSL OBS runs on Windows (glslang's HLSL front end, not Microsoft's fxc). Needs `brew install glslang simde`, and a checkout with `libobs`, `libobs-opengl` and `deps/glad`.
 - **In OBS:** the blur was tried in OBS 33.0.3 on macOS. The setup outline has not been tried in OBS yet.
+- **Depth Blur:** `tools/depth-e2e/run.sh` starts libobs from OBS.app headless (OpenGL, its own config folder), loads the built plugin and OBS's image source, renders Depth Blur on a still image until the model answers, and saves each view as a PNG. Not yet tried in the OBS app.
 - **Not yet checked:** the Windows build.
 
 ## Layout
@@ -137,8 +180,16 @@ src/power-blur-filter.c   the filter: settings, properties, render passes
 src/scene-items.c/.h      Layers below: draws scene items like libobs does
 src/live-state.c/.h       knows when OBS is streaming, recording or similar
 data/effects/power-blur.effect   shaders (down, up, Gaussian, directional, composite, outline)
+data/effects/depth-blur.effect   Depth Blur shaders (prep, down, blur radius, gather, composite)
+src/depth-blur-filter.c   Depth Blur: settings, readback ring, render passes
+src/depth-worker.c/.h     runs the model on its own thread
+src/depth-post.c/.h       range normalizing, smoothing over time, auto focus
+src/depth-model.m/.h      Core ML wrapper with a plain C interface
+models/                   the depth model, fetched by tools/fetch-depth-model.sh (not in git)
 data/locale/en-US.ini     all interface text
 tools/effect-check/       shader check without OBS
+tools/depth-bench/        depth model latency on this Mac
+tools/depth-e2e/          headless Depth Blur test through libobs
 preview/                  interface preview (separate work)
 ```
 

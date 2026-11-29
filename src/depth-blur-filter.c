@@ -322,6 +322,26 @@ static struct pb_depth_worker *start_worker(enum pb_compute_units units)
 	return w;
 }
 
+/* Winds an old worker down off the render thread: it may still be loading
+ * its model, which can take seconds. */
+static void *wind_down_worker(void *param)
+{
+	os_set_thread_name("depth-blur: wind down");
+	pb_depth_worker_destroy(param);
+	return NULL;
+}
+
+static void release_worker_async(struct pb_depth_worker *w)
+{
+	if (!w)
+		return;
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, wind_down_worker, w) == 0)
+		pthread_detach(thread);
+	else
+		pb_depth_worker_destroy(w);
+}
+
 static void db_update(void *data, obs_data_t *settings)
 {
 	struct depth_blur *f = data;
@@ -342,12 +362,14 @@ static void db_update(void *data, obs_data_t *settings)
 		old = f->worker;
 		f->worker = start_worker(units);
 		f->units = units;
+		/* The new worker counts its maps from zero again. */
+		f->depth_seq = 0;
 	}
 	pb_depth_worker_set_params(f->worker, f->smoothing, f->focus_mode);
 	pthread_mutex_unlock(&f->worker_mutex);
 
-	/* Waits for the old thread, which may still be loading its model. */
-	pb_depth_worker_destroy(old);
+	/* OBS calls update on its render thread, so never wait here. */
+	release_worker_async(old);
 }
 
 static void db_destroy(void *data)

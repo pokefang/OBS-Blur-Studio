@@ -446,12 +446,9 @@ static float outline_visibility(const struct power_blur *f, obs_source_t *parent
 	if (pb_live_state_active() && obs_source_active(parent))
 		return 0.0f;
 
-	if (os_atomic_load_long(&f->shared->open_views) > 0)
-		return 1.0f;
-
+	/* Only after a real change: an open settings window alone does not
+	 * count as adjusting. */
 	long long last = f->changed_ns;
-	if (f->shared->closed_ns > last)
-		last = f->shared->closed_ns;
 	if (last <= 0)
 		return 0.0f;
 

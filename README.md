@@ -80,7 +80,7 @@ The first setting in the group. It draws a light line with a dark halo, so it re
 
 | Outline | When it shows |
 | --- | --- |
-| While adjusting (default) | While this filter's settings are open (the Filters window or its properties), and for 2 seconds after the last change to any window setting or after the settings close, then it fades out over about half a second. Hidden while OBS is live, see below. |
+| While adjusting (default) | For 2 seconds after the last change to any window setting, then it fades out over about half a second. Just opening the settings does not show it. Hidden while OBS is live, see below. |
 | Always | All the time, including on stream and in recordings. A warning says so when you pick it. |
 | Off | Never. Use it to judge the final look with the settings open. |
 

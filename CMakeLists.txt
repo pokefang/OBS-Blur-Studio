@@ -16,6 +16,54 @@ add_library(${PROJECT_NAME} MODULE
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE PLUGIN_VERSION="${PROJECT_VERSION}")
 
+# ---------------------------------------------------------------------------
+# Depth Blur (macOS): Depth Anything V2 Small through Core ML.
+#
+# The model is not in git. tools/fetch-depth-model.sh downloads it into
+# models/, and the build compiles it to .mlmodelc inside the bundle.
+# ---------------------------------------------------------------------------
+
+if(APPLE)
+  enable_language(OBJC)
+  target_sources(${PROJECT_NAME} PRIVATE
+    src/depth-blur-filter.c
+    src/depth-model.h
+    src/depth-model.m
+    src/depth-post.c
+    src/depth-post.h
+    src/depth-worker.c
+    src/depth-worker.h)
+  set_source_files_properties(src/depth-model.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(${PROJECT_NAME} PRIVATE
+    "-framework Foundation" "-framework CoreML" "-framework CoreVideo" "-framework Accelerate")
+
+  set(DEPTH_MODEL_NAME DepthAnythingV2SmallF16)
+  set(DEPTH_MODEL_PACKAGE "${CMAKE_CURRENT_SOURCE_DIR}/models/${DEPTH_MODEL_NAME}.mlpackage")
+  if(EXISTS "${DEPTH_MODEL_PACKAGE}/Manifest.json")
+    set(_compiled "${CMAKE_CURRENT_BINARY_DIR}/models/${DEPTH_MODEL_NAME}.mlmodelc")
+    add_custom_command(
+      OUTPUT "${_compiled}/coremldata.bin"
+      COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_compiled}"
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/models"
+      COMMAND xcrun coremlcompiler compile "${DEPTH_MODEL_PACKAGE}" "${CMAKE_CURRENT_BINARY_DIR}/models" > /dev/null
+      DEPENDS "${DEPTH_MODEL_PACKAGE}/Manifest.json"
+              "${DEPTH_MODEL_PACKAGE}/Data/com.apple.CoreML/model.mlmodel"
+              "${DEPTH_MODEL_PACKAGE}/Data/com.apple.CoreML/weights/weight.bin"
+      COMMENT "Compiling the depth model")
+    add_custom_target(depth-model DEPENDS "${_compiled}/coremldata.bin")
+    add_dependencies(${PROJECT_NAME} depth-model)
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:${PROJECT_NAME}>/Resources/models"
+      COMMAND "${CMAKE_COMMAND}" -E rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:${PROJECT_NAME}>/Resources/models/${DEPTH_MODEL_NAME}.mlmodelc"
+      COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_compiled}"
+              "$<TARGET_BUNDLE_CONTENT_DIR:${PROJECT_NAME}>/Resources/models/${DEPTH_MODEL_NAME}.mlmodelc"
+      COMMENT "Bundling the depth model")
+  else()
+    message(WARNING "Depth model not found in models/. Run tools/fetch-depth-model.sh, or Depth Blur "
+      "loads but passes the picture through.")
+  endif()
+endif()
+
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()

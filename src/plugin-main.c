@@ -20,6 +20,9 @@ OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("obs-power-blur", "en-US")
 
 extern struct obs_source_info power_blur_filter;
+#ifdef __APPLE__
+extern struct obs_source_info depth_blur_filter;
+#endif
 
 MODULE_EXPORT const char *obs_module_description(void)
 {
@@ -29,6 +32,10 @@ MODULE_EXPORT const char *obs_module_description(void)
 bool obs_module_load(void)
 {
 	obs_register_source(&power_blur_filter);
+#ifdef __APPLE__
+	/* Depth Blur runs its model through Core ML, so it is macOS only. */
+	obs_register_source(&depth_blur_filter);
+#endif
 	pb_live_state_init();
 	blog(LOG_INFO, "[power-blur] loaded version %s", PLUGIN_VERSION);
 	return true;

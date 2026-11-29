@@ -48,7 +48,9 @@ static MLComputeUnits to_units(enum pb_compute_units units)
 		return MLComputeUnitsCPUOnly;
 	case PB_COMPUTE_NEURAL_ENGINE:
 	default:
-		return MLComputeUnitsCPUAndNeuralEngine;
+		if (@available(macOS 13.0, *))
+			return MLComputeUnitsCPUAndNeuralEngine;
+		return MLComputeUnitsAll;
 	}
 }
 

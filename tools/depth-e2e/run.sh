@@ -3,9 +3,15 @@
 #
 #   tools/depth-e2e/run.sh /path/to/build/obs-power-blur.plugin image.png out_dir
 #   tools/depth-e2e/run.sh /path/to/build/obs-power-blur.plugin image.png out_dir key [sequence_dir]
+#   tools/depth-e2e/run.sh /path/to/build/obs-power-blur.plugin image.png out_dir models sequence_dir
+#
+# E2E_MODEL=stable runs the first two on the Stable depth model. The third
+# compares Standard and Stable and switches between them; then run
+#   python3 tools/depth-e2e/model-compare.py sequence_dir out_dir
+# for flicker and lag (needs numpy and opencv, tools/depth-quality).
 #
 # The sequence is a folder of f000.png, f001.png, ... (for example from
-# tools/depth-quality/make_seq.py). See e2e.m and key-e2e.m for what each
+# tools/depth-quality/make_seq.py). See e2e.m, key-e2e.m and model-e2e.m for what each
 # test saves and prints.
 #
 # Needs /Applications/OBS.app and an obs-studio checkout for headers:
@@ -17,7 +23,10 @@ IMAGE="${2:?image}"
 OUT="${3:?output folder}"
 shift 3
 PROG=e2e
-if [ "${1:-}" = key ]; then PROG=key-e2e; shift; fi
+case "${1:-}" in
+  key) PROG=key-e2e; shift ;;
+  models) PROG=model-e2e; shift ;;
+esac
 OBS="${OBS_SOURCE_DIR:-$HOME/src/obs-studio}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"

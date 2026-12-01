@@ -9,6 +9,8 @@
  * the Result, Depth map and Focus zones views, and a Manual focus far
  * result, as PNGs.
  *
+ * E2E_MODEL=stable runs it on the Stable model.
+ *
  * Uses its own empty config folder, so it never touches the OBS profile.
  */
 
@@ -31,6 +33,7 @@ int main(int argc, char **argv)
 		obs_data_release(is);
 
 		obs_data_t *fs = obs_data_create();
+		apply_model(fs);
 		obs_source_t *filter = obs_source_create("depth_blur_filter", "depth blur", fs, NULL);
 		if (!src || !filter) {
 			fprintf(stderr, "could not create the image source or the filter\n");

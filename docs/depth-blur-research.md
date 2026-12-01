@@ -32,6 +32,10 @@ Prototype with **Depth Anything V2 Small** as Apple's Core ML fp16 model, called
 
 ## Open questions
 1. Answered 2026-11-28 on an Apple M4: the model's input is fixed at 518x392, so other sizes need a re-export. Neural Engine 23.0 ms, GPU 43.9 ms, all units 23.7 ms, CPU 53.4 ms (`tools/depth-bench/run.sh`). Effect on OBS GPU load in the app is still open.
-2. Does DA3 Small or Video Depth Anything flicker less enough to justify the work?
+2. Answered 2026-12-01 on an Apple M4 (`tools/depth-quality/`, 90-frame moving sequence). Keep Apple's DA V2 Small 518x392 (23.8 ms Neural Engine, flicker 1.20).
+   - Video Depth Anything Small: about 3x less flicker (0.41), but 72 ms on the GPU, and the Neural Engine load is unusable (43 min first load, then 590 ms).
+   - DA3 Small (community Core ML): 48 ms, softer edges, and a different depth layout. Worse on every measure.
+   - DA V2 Small re-exported at 364x280: 10.8 ms, 1.6x more flicker, softer edges. A possible "Fast" option.
+   - DA V2 Small at 252x196: 3.7 ms but unreliable layout. Not shippable.
 3. Windows path: ONNX Runtime with DirectML, same Small weights. Check the ONNX mirror's license.
 4. The plugin is GPL-2.0 today (it uses code from OBS's obs-scene.c). Is that OK for how you plan to distribute it?

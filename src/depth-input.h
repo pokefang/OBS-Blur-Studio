@@ -10,7 +10,10 @@
 
 /*
  * The render thread side of depth, shared by Depth Blur and Depth Key:
- *   - joins the depth worker for the filter's source (depth-share.c),
+ *   - joins the depth worker for the filter's source and model
+ *     (depth-share.c); on a change of model or compute units it keeps
+ *     the old worker until the new one has loaded, so the picture never
+ *     stalls, then hands over and lets the old one stop on its own thread,
  *   - scales each frame to the model input (the effect's Prep technique),
  *     copies it into a ring of staging surfaces and hands the one staged
  *     PB_DEPTH_RING frames ago to the worker, so mapping never waits for
@@ -44,20 +47,29 @@ struct pb_depth_input {
 	bool have_depth;
 	float auto_focus;
 
-	/* The render thread swaps the share when the source or the compute
-	 * units change; the properties view reads it under this lock. */
+	/* The render thread swaps the share when the source, the model or the
+	 * compute units change; the properties view reads it under this lock.
+	 * `pending` is the new worker while it loads. */
 	pthread_mutex_t mutex;
 	struct pb_depth_share *share;
+	enum pb_depth_model_id share_model;
+	enum pb_compute_units share_units;
+	struct pb_depth_share *pending;
+	enum pb_depth_model_id pending_model;
+	enum pb_compute_units pending_units;
 	const void *key;
-	enum pb_depth_model_id model;
-	enum pb_compute_units units;       /* wanted */
-	enum pb_compute_units share_units; /* of the joined worker */
+	enum pb_depth_model_id model; /* to run: Standard when Stable is missing */
+	enum pb_compute_units units;  /* to run on */
+	bool model_missing;           /* Stable was asked for but is not installed */
 	float smoothing;
 	enum pb_focus_mode mode;
 };
 
 struct pb_depth_status {
 	enum pb_depth_state state;
+	enum pb_depth_model_id model;
+	enum pb_compute_units units;
+	bool model_missing;
 	float ms;  /* average model time, 0 until known */
 	int users; /* depth filters sharing the model on this source */
 };
@@ -68,8 +80,8 @@ void pb_depth_input_init(struct pb_depth_input *in, gs_effect_t *effect);
 void pb_depth_input_free(struct pb_depth_input *in);
 
 /* From update. Never waits. */
-void pb_depth_input_configure(struct pb_depth_input *in, enum pb_compute_units units, float smoothing,
-			      enum pb_focus_mode mode);
+void pb_depth_input_configure(struct pb_depth_input *in, enum pb_depth_model_id model, enum pb_compute_units units,
+			      float smoothing, enum pb_focus_mode mode);
 
 /* Render thread. Joins the worker for `key` (the parent source) if needed
  * and returns true once the model is loaded and the depth resources exist. */
@@ -85,6 +97,14 @@ gs_texture_t *pb_depth_input_guide(struct pb_depth_input *in);
 struct pb_depth_status pb_depth_input_status(struct pb_depth_input *in);
 /* The status line both filters show at the top of their settings. */
 void pb_depth_status_text(char *buf, size_t size, const struct pb_depth_status *st);
+
+/* The "Depth model" and "Run the model on" settings, the same in both
+ * filters. The model list hides the compute units for Stable, which runs on
+ * the GPU only, and greys Stable out when this build does not have it. */
+#define PB_S_MODEL "depth_model"
+#define PB_S_COMPUTE "compute_units"
+void pb_depth_add_model_properties(obs_properties_t *props, const char *compute_description);
+void pb_depth_model_defaults(obs_data_t *settings);
 
 /* Renders the filter's input (the source and the filters before this one)
  * into `tr`, premultiplied, blending off. NULL when there is nothing. */

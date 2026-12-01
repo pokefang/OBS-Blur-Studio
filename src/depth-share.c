@@ -34,10 +34,25 @@ static struct entry *hub;
 static const char *model_file(enum pb_depth_model_id model)
 {
 	switch (model) {
+	case PB_MODEL_VDA_SMALL:
+		return "models/VideoDepthAnythingSmallF16.mlmodelc";
 	case PB_MODEL_DA2_SMALL:
 	default:
 		return "models/DepthAnythingV2SmallF16.mlmodelc";
 	}
+}
+
+bool pb_depth_model_installed(enum pb_depth_model_id model)
+{
+	char *path = obs_module_file(model_file(model));
+	const bool found = path != NULL;
+	bfree(path);
+	return found;
+}
+
+enum pb_compute_units pb_depth_model_units(enum pb_depth_model_id model, enum pb_compute_units wanted)
+{
+	return model == PB_MODEL_VDA_SMALL ? PB_COMPUTE_GPU : wanted;
 }
 
 struct pb_depth_share *pb_depth_share_acquire(const void *key, enum pb_depth_model_id model,

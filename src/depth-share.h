@@ -13,8 +13,8 @@
  * depth filter on that source. Depth Blur and Depth Key on one camera then
  * run the model once per frame instead of twice.
  *
- * The model choice sits here too, so a second model (for example a steadier
- * video model) is a new pb_depth_model_id and a file name, nothing more.
+ * The model choice sits here too: each pb_depth_model_id is a file name in
+ * the plugin's data and the compute units it may run on.
  */
 
 #pragma once
@@ -26,8 +26,18 @@ extern "C" {
 #endif
 
 enum pb_depth_model_id {
-	PB_MODEL_DA2_SMALL = 0, /* Depth Anything V2 Small, Apple Core ML fp16 */
+	PB_MODEL_DA2_SMALL = 0, /* "Standard": Depth Anything V2 Small, Apple Core ML fp16 */
+	PB_MODEL_VDA_SMALL = 1, /* "Stable": Video Depth Anything Small, streaming, fp16 */
 };
+
+/* True when the model's compiled file is in the plugin's data. The Stable
+ * model is optional (tools/fetch-stable-model.sh), so a build may lack it. */
+bool pb_depth_model_installed(enum pb_depth_model_id model);
+
+/* The compute units `model` actually runs on when `wanted` is asked for.
+ * The Stable model runs on the GPU only: on the Neural Engine its first
+ * load takes most of an hour and it then runs at under 2 maps a second. */
+enum pb_compute_units pb_depth_model_units(enum pb_depth_model_id model, enum pb_compute_units wanted);
 
 struct pb_depth_share;
 

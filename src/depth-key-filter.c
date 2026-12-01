@@ -43,7 +43,6 @@
 #define S_EDGE "edge_refine"
 #define S_INVERT "invert"
 #define S_SMOOTHING "smoothing"
-#define S_COMPUTE "compute_units"
 
 #define T_(s) obs_module_text(s)
 
@@ -207,8 +206,10 @@ static void dk_update(void *data, obs_data_t *settings)
 	f->smoothing = (float)obs_data_get_double(settings, S_SMOOTHING) * 0.01f;
 
 	/* The worker itself is joined on the next render, never here. */
-	const enum pb_compute_units units = (enum pb_compute_units)obs_data_get_int(settings, S_COMPUTE);
-	pb_depth_input_configure(&f->depth, units, f->smoothing, f->auto_cutoff ? PB_FOCUS_NEAREST : PB_FOCUS_MANUAL);
+	const enum pb_depth_model_id model = (enum pb_depth_model_id)obs_data_get_int(settings, PB_S_MODEL);
+	const enum pb_compute_units units = (enum pb_compute_units)obs_data_get_int(settings, PB_S_COMPUTE);
+	pb_depth_input_configure(&f->depth, model, units, f->smoothing,
+				 f->auto_cutoff ? PB_FOCUS_NEAREST : PB_FOCUS_MANUAL);
 }
 
 static void dk_destroy(void *data)
@@ -436,12 +437,7 @@ static obs_properties_t *dk_properties(void *data)
 	obs_property_float_set_suffix(p, "%");
 	obs_property_set_long_description(p, T_("DepthBlur.Smoothing.Description"));
 
-	p = obs_properties_add_list(props, S_COMPUTE, T_("DepthBlur.Compute"), OBS_COMBO_TYPE_LIST,
-				    OBS_COMBO_FORMAT_INT);
-	obs_property_list_add_int(p, T_("DepthBlur.Compute.NeuralEngine"), PB_COMPUTE_NEURAL_ENGINE);
-	obs_property_list_add_int(p, T_("DepthBlur.Compute.GPU"), PB_COMPUTE_GPU);
-	obs_property_list_add_int(p, T_("DepthBlur.Compute.Auto"), PB_COMPUTE_ALL);
-	obs_property_set_long_description(p, T_("DepthKey.Compute.Description"));
+	pb_depth_add_model_properties(props, T_("DepthKey.Compute.Description"));
 
 	return props;
 }
@@ -457,7 +453,7 @@ static void dk_defaults(obs_data_t *settings)
 	obs_data_set_default_double(settings, S_EDGE, 50.0);
 	obs_data_set_default_bool(settings, S_INVERT, false);
 	obs_data_set_default_double(settings, S_SMOOTHING, 60.0);
-	obs_data_set_default_int(settings, S_COMPUTE, PB_COMPUTE_NEURAL_ENGINE);
+	pb_depth_model_defaults(settings);
 }
 
 struct obs_source_info depth_key_filter = {

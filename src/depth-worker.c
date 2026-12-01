@@ -329,6 +329,16 @@ bool pb_depth_worker_fetch(struct pb_depth_worker *w, int id, uint64_t *seq, uin
 	return got;
 }
 
+uint64_t pb_depth_worker_maps(struct pb_depth_worker *w, int id)
+{
+	if (id < 0 || id >= PB_DEPTH_MAX_CONSUMERS)
+		return 0;
+	pthread_mutex_lock(&w->out_mutex);
+	const uint64_t maps = w->consumers[id].used ? w->consumers[id].out_seq : 0;
+	pthread_mutex_unlock(&w->out_mutex);
+	return maps;
+}
+
 float pb_depth_worker_ms(struct pb_depth_worker *w)
 {
 	return (float)os_atomic_load_long(&w->ms_x100) / 100.0f;

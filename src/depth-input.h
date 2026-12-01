@@ -12,8 +12,9 @@
  * The render thread side of depth, shared by Depth Blur and Depth Key:
  *   - joins the depth worker for the filter's source and model
  *     (depth-share.c); on a change of model or compute units it keeps
- *     the old worker until the new one has loaded, so the picture never
- *     stalls, then hands over and lets the old one stop on its own thread,
+ *     the old worker until the new one has loaded and made two depth
+ *     maps, so the depth never stands still or jumps back, then hands over and lets
+ *     the old one stop on its own thread,
  *   - scales each frame to the model input (the effect's Prep technique),
  *     copies it into a ring of staging surfaces and hands the one staged
  *     PB_DEPTH_RING frames ago to the worker, so mapping never waits for

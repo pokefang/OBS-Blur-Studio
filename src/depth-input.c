@@ -131,9 +131,22 @@ bool pb_depth_input_ready(struct pb_depth_input *in, const void *key)
 			in->pending_units = in->units;
 			set_params(in, in->pending);
 		}
-		if (pb_depth_worker_state(pb_depth_share_worker(in->pending)) != PB_DEPTH_LOADING) {
-			/* Hand over. The last depth map stays up until the new
-			 * worker's first one, a few frames later. */
+		struct pb_depth_worker *pw = pb_depth_share_worker(in->pending);
+		const enum pb_depth_state ps = pb_depth_worker_state(pw);
+		uint32_t pw_w = 0, pw_h = 0;
+		if (ps == PB_DEPTH_READY)
+			pb_depth_worker_size(pw, &pw_w, &pw_h);
+		const bool fed = pw_w == in->dw && pw_h == in->dh;
+		/* Hand over at the new worker's second depth map: it gets
+		 * frames once loaded (see exchange), and its first map can be
+		 * of an old frame, since a streaming model's first step is
+		 * slow. Meanwhile the old worker keeps the depth moving. */
+		if (ps == PB_DEPTH_FAILED ||
+		    (ps == PB_DEPTH_READY &&
+		     (!fed || pb_depth_worker_maps(pw, pb_depth_share_consumer(in->pending)) >= 2))) {
+			blog(LOG_INFO, "[depth] Switched to the %s depth model%s",
+			     in->pending_model == PB_MODEL_VDA_SMALL ? "Stable" : "Standard",
+			     ps == PB_DEPTH_FAILED ? ", which failed to load" : "");
 			old = in->share;
 			in->share = in->pending;
 			in->share_model = in->pending_model;
@@ -202,13 +215,27 @@ void pb_depth_input_exchange(struct pb_depth_input *in, gs_texture_t *frame)
 	 * refinement. Only the first one on the source to render this frame
 	 * reads it back and feeds the model. */
 	gs_texture_t *small = prep(in, frame);
-	if (small && pb_depth_worker_claim_frame(worker, obs_get_video_frame_time())) {
+	const uint64_t frame_time = obs_get_video_frame_time();
+	const bool feed = small && pb_depth_worker_claim_frame(worker, frame_time);
+	/* A newly chosen model that has loaded gets the frames too, so it has
+	 * depth ready when it takes over. Only this thread changes `pending`.
+	 * (Different input sizes hand over at load instead.) */
+	struct pb_depth_worker *next = in->pending ? pb_depth_share_worker(in->pending) : NULL;
+	uint32_t nw = 0, nh = 0;
+	if (next && pb_depth_worker_state(next) == PB_DEPTH_READY)
+		pb_depth_worker_size(next, &nw, &nh);
+	/* Same input size only, since the frames are staged at ours. */
+	const bool feed_next = small && nw == in->dw && nh == in->dh && pb_depth_worker_claim_frame(next, frame_time);
+	if (feed || feed_next) {
 		const int slot = in->stage_next;
 		if (in->staged[slot]) {
 			uint8_t *data;
 			uint32_t linesize;
 			if (gs_stagesurface_map(in->stage[slot], &data, &linesize)) {
-				pb_depth_worker_submit(worker, data, linesize);
+				if (feed)
+					pb_depth_worker_submit(worker, data, linesize);
+				if (feed_next)
+					pb_depth_worker_submit(next, data, linesize);
 				gs_stagesurface_unmap(in->stage[slot]);
 			}
 		}

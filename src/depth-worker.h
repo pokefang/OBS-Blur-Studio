@@ -71,6 +71,9 @@ void pb_depth_worker_submit(struct pb_depth_worker *w, const uint8_t *bgra, uint
  * and returns true. */
 bool pb_depth_worker_fetch(struct pb_depth_worker *w, int id, uint64_t *seq, uint16_t *depth, float *focus);
 
+/* How many depth maps consumer `id` has been given so far. */
+uint64_t pb_depth_worker_maps(struct pb_depth_worker *w, int id);
+
 /* Average model time of recent frames, in milliseconds. */
 float pb_depth_worker_ms(struct pb_depth_worker *w);
 

@@ -1,0 +1,10 @@
+# What tools/fetch-stable-model.sh needs to convert Video Depth Anything
+# Small to Core ML. Python 3.9 to 3.12.
+coremltools==8.3.0
+easydict==1.15
+einops==0.8.2
+numpy<2
+opencv-python-headless==4.11.0.86
+torch==2.5.1
+torchvision==0.20.1
+tqdm

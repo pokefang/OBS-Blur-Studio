@@ -17,7 +17,7 @@ add_library(${PROJECT_NAME} MODULE
 target_compile_definitions(${PROJECT_NAME} PRIVATE PLUGIN_VERSION="${PROJECT_VERSION}")
 
 # ---------------------------------------------------------------------------
-# Depth Blur (macOS): Depth Anything V2 Small through Core ML.
+# Depth Blur and Depth Key (macOS): Depth Anything V2 Small through Core ML.
 #
 # The model is not in git. tools/fetch-depth-model.sh downloads it into
 # models/, and the build compiles it to .mlmodelc inside the bundle.
@@ -29,6 +29,7 @@ if(APPLE)
     src/depth-blur-filter.c
     src/depth-input.c
     src/depth-input.h
+    src/depth-key-filter.c
     src/depth-model.h
     src/depth-model.m
     src/depth-post.c

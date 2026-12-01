@@ -1,8 +1,9 @@
-// Depth Blur shaders for OBS Studio: fake depth of field from a depth map.
+// Depth shaders for OBS Studio: Depth Blur (fake depth of field) and Depth
+// Key (keeps what is nearer than a cutoff), from one depth map.
 //
 // Colour passes read and write premultiplied alpha in linear light, like
-// power-blur.effect. The CoC pass writes data (blur radius, depth), not
-// colour, into a float target.
+// power-blur.effect. The CoC and Matte passes write data (blur radius,
+// depth, alpha), not colour, into float targets.
 
 #define GATHER_TAPS 48
 #define GOLDEN_ANGLE 2.39996323
@@ -31,8 +32,26 @@ uniform float focus_range;
 uniform float falloff;
 // Largest blur radius in pixels of the pass being drawn.
 uniform float max_coc;
-// 0 result, 1 depth map, 2 focus zones.
+// Depth Blur: 0 result, 1 depth map, 2 focus zones.
+// Depth Key: 0 result, 1 matte, 2 overlay.
 uniform int view_mode;
+
+// Depth Key.
+// Matte (r) at full resolution, read by the blur and output passes.
+uniform texture2d matte_tex;
+// Keep depths below this (0 nearest, 1 farthest).
+uniform float cutoff;
+// How strongly depth edges follow colour edges (0 plain upsample).
+uniform float edge_weight;
+// 1 keeps what is beyond the cutoff instead.
+uniform float invert;
+// One axis of the matte blur, in UV units per pixel, and its radius in px.
+uniform float2 blur_dir;
+uniform float blur_radius;
+// Shrinks (positive) or grows (negative) the kept area, in px.
+uniform float choke;
+// Edge feather width, in px.
+uniform float softness;
 
 sampler_state linearClamp {
 	Filter    = Linear;
@@ -89,8 +108,9 @@ float4 PSDown(VertData v_in) : TARGET
 // Joint bilateral upsample: the 3x3 depth texels nearest `uv`, each weighted
 // by distance and by how close its colour in the small frame is to `guide`,
 // the full detail colour here. Depth edges then follow colour edges instead
-// of the coarse model grid, which keeps halos off outlines.
-float refined_depth(float2 uv, float3 guide)
+// of the coarse model grid, which keeps halos off outlines. `colour_weight`
+// sets how much colour counts; 0 is a plain smooth upsample.
+float refined_depth(float2 uv, float3 guide, float colour_weight)
 {
 	float2 dp = uv / depth_texel - float2(0.5, 0.5);
 	float2 c = floor(dp + float2(0.5, 0.5));
@@ -103,7 +123,7 @@ float refined_depth(float2 uv, float3 guide)
 			float2 tuv = (t + float2(0.5, 0.5)) * depth_texel;
 			float2 dd = t - dp;
 			float3 dc = guide_tex.Sample(linearClamp, tuv).rgb - guide;
-			float w = exp(-dot(dd, dd) * 0.8 - dot(dc, dc) * 60.0) + 0.00001;
+			float w = exp(-dot(dd, dd) * 0.8 - dot(dc, dc) * colour_weight) + 0.00001;
 			sum += depth_tex.Sample(linearClamp, tuv).r * w;
 			wsum += w;
 		}
@@ -133,7 +153,7 @@ float4 PSCoc(VertData v_in) : TARGET
 {
 	float4 c = image.Sample(linearClamp, v_in.uv);
 	float3 guide = c.a > 0.0001 ? c.rgb / c.a : c.rgb;
-	float d = refined_depth(v_in.uv, guide);
+	float d = refined_depth(v_in.uv, guide, 60.0);
 	return float4(coc_for(d), d, 0.0, 1.0);
 }
 
@@ -180,7 +200,7 @@ float4 PSComposite(VertData v_in) : TARGET
 {
 	float4 sharp = image.Sample(linearClamp, v_in.uv);
 	float3 guide = sharp.a > 0.0001 ? sharp.rgb / sharp.a : sharp.rgb;
-	float d = refined_depth(v_in.uv, guide);
+	float d = refined_depth(v_in.uv, guide, 60.0);
 	float coc = coc_for(d);
 
 	if (view_mode == 0) {
@@ -197,6 +217,74 @@ float4 PSComposite(VertData v_in) : TARGET
 		rgb = lerp(rgb * 0.6, float3(0.05, 0.6, 0.15) + rgb * 0.4, sharpness);
 	}
 	return float4(rgb, 1.0);
+}
+
+// ---------------------------------------------------------------------------
+// Depth Key
+// ---------------------------------------------------------------------------
+
+// Alpha from depth at full resolution: 1 nearer than the cutoff, 0 beyond,
+// with a narrow depth band so the threshold itself does not alias.
+float4 PSKeyMatte(VertData v_in) : TARGET
+{
+	float4 c = image.Sample(linearClamp, v_in.uv);
+	float3 guide = c.a > 0.0001 ? c.rgb / c.a : c.rgb;
+	float d = refined_depth(v_in.uv, guide, edge_weight);
+	const float band = 0.012;
+	float a = 1.0 - smoothstep(cutoff - band, cutoff + band, d);
+	a = lerp(a, 1.0 - a, invert);
+	return float4(a, d, 0.0, 1.0);
+}
+
+// One axis of a box blur of the matte over +-blur_radius px. A box turns a
+// hard edge into a straight ramp 2 * blur_radius px wide, which the output
+// pass cuts at a chosen level to choke and feather by exact pixel amounts.
+#define KEY_BLUR_TAPS 16
+
+float4 PSKeyBlur(VertData v_in) : TARGET
+{
+	float sum = 0.0;
+	for (int i = -KEY_BLUR_TAPS; i <= KEY_BLUR_TAPS; i++) {
+		float o = float(i) / float(KEY_BLUR_TAPS) * blur_radius;
+		sum += matte_tex.Sample(linearClamp, v_in.uv + blur_dir * o).r;
+	}
+	return float4(sum / float(2 * KEY_BLUR_TAPS + 1), 0.0, 0.0, 1.0);
+}
+
+// Final alpha. With a blurred matte (blur_radius > 0) the ramp is cut at the
+// level that moves the edge by `choke` px, over a band `softness` px wide
+// (at least one pixel, for a clean edge).
+float key_alpha(float2 uv)
+{
+	float m = matte_tex.Sample(linearClamp, uv).r;
+	if (blur_radius <= 0.0)
+		return m;
+	float span = 2.0 * blur_radius;
+	float level = 0.5 + choke / span;
+	float half_band = max(softness, 1.0) * 0.5 / span;
+	return smoothstep(level - half_band, level + half_band, m);
+}
+
+// Result: the input with the key applied, premultiplied, so it composites
+// over the layers beneath. Matte: alpha as grey. Overlay: what is removed is
+// darkened and tinted red, the rest shows as is.
+float4 PSKeyOutput(VertData v_in) : TARGET
+{
+	float4 c = image.Sample(linearClamp, v_in.uv);
+	float a = key_alpha(v_in.uv);
+
+	if (view_mode == 0)
+		return c * a;
+
+	if (view_mode == 1) {
+		// Output gets sRGB encoded, so decode the grey first.
+		float g = pow(saturate(a * c.a), 2.2);
+		return float4(g, g, g, 1.0);
+	}
+
+	// Linear light: small values already read strongly once encoded.
+	float3 removed = c.rgb * 0.2 + float3(0.05, 0.0, 0.005) * c.a;
+	return float4(lerp(removed, c.rgb, a), c.a);
 }
 
 technique Prep
@@ -241,5 +329,32 @@ technique Composite
 	{
 		vertex_shader = VSDefault(v_in);
 		pixel_shader  = PSComposite(v_in);
+	}
+}
+
+technique KeyMatte
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSKeyMatte(v_in);
+	}
+}
+
+technique KeyBlur
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSKeyBlur(v_in);
+	}
+}
+
+technique KeyOutput
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSKeyOutput(v_in);
 	}
 }

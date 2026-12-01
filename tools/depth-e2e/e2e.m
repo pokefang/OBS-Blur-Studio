@@ -12,99 +12,7 @@
  * Uses its own empty config folder, so it never touches the OBS profile.
  */
 
-#import <Foundation/Foundation.h>
-#import <ImageIO/ImageIO.h>
-#import <CoreGraphics/CoreGraphics.h>
-
-#include <obs.h>
-#include <obs-module.h>
-#include <util/platform.h>
-
-#define OBS_APP "/Applications/OBS.app"
-
-static bool save_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h, uint32_t linesize)
-{
-	CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-	CGDataProviderRef dp = CGDataProviderCreateWithData(NULL, rgba, (size_t)linesize * h, NULL);
-	CGImageRef img = CGImageCreate(w, h, 8, 32, linesize, cs,
-				       kCGBitmapByteOrderDefault | (CGBitmapInfo)kCGImageAlphaPremultipliedLast, dp,
-				       NULL, false, kCGRenderingIntentDefault);
-	NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
-	CGImageDestinationRef dst =
-		CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.png"), 1, NULL);
-	CGImageDestinationAddImage(dst, img, NULL);
-	bool ok = CGImageDestinationFinalize(dst);
-	CFRelease(dst);
-	CGImageRelease(img);
-	CGDataProviderRelease(dp);
-	CGColorSpaceRelease(cs);
-	return ok;
-}
-
-static bool load_module(const char *bundle, const char *name)
-{
-	char bin[1024], data[1024];
-	snprintf(bin, sizeof(bin), "%s/Contents/MacOS/%s", bundle, name);
-	snprintf(data, sizeof(data), "%s/Contents/Resources", bundle);
-	obs_module_t *mod = NULL;
-	if (obs_open_module(&mod, bin, data) != MODULE_SUCCESS) {
-		fprintf(stderr, "could not open %s\n", bin);
-		return false;
-	}
-	return obs_init_module(mod);
-}
-
-struct frame {
-	gs_texrender_t *tr;
-	gs_stagesurf_t *stage;
-	uint32_t w, h;
-};
-
-/* Renders the source once, as OBS would into its canvas, and stages it. */
-static void render(struct frame *fr, obs_source_t *src)
-{
-	obs_enter_graphics();
-	gs_texrender_reset(fr->tr);
-	if (gs_texrender_begin_with_color_space(fr->tr, fr->w, fr->h, GS_CS_SRGB)) {
-		struct vec4 clear;
-		vec4_zero(&clear);
-		gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
-		gs_ortho(0.0f, (float)fr->w, 0.0f, (float)fr->h, -100.0f, 100.0f);
-		gs_blend_state_push();
-		gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
-		obs_source_video_render(src);
-		gs_blend_state_pop();
-		gs_texrender_end(fr->tr);
-		gs_stage_texture(fr->stage, gs_texrender_get_texture(fr->tr));
-	}
-	obs_leave_graphics();
-}
-
-static void render_for(struct frame *fr, obs_source_t *src, double seconds)
-{
-	uint64_t end = os_gettime_ns() + (uint64_t)(seconds * 1e9);
-	while (os_gettime_ns() < end) {
-		render(fr, src);
-		os_sleep_ms(16);
-	}
-}
-
-static bool save(struct frame *fr, const char *dir, const char *name)
-{
-	char path[1024];
-	snprintf(path, sizeof(path), "%s/%s", dir, name);
-	bool ok = false;
-	obs_enter_graphics();
-	uint8_t *data;
-	uint32_t linesize;
-	if (gs_stagesurface_map(fr->stage, &data, &linesize)) {
-		ok = save_png(path, data, fr->w, fr->h, linesize);
-		gs_stagesurface_unmap(fr->stage);
-	}
-	obs_leave_graphics();
-	printf("%s %s\n", ok ? "saved" : "FAILED", path);
-	return ok;
-}
+#include "e2e-common.h"
 
 int main(int argc, char **argv)
 {
@@ -114,38 +22,7 @@ int main(int argc, char **argv)
 			return 2;
 		}
 		const char *plugin = argv[1], *image = argv[2], *out = argv[3];
-		char config[1024];
-		snprintf(config, sizeof(config), "%s/obs-config", out);
-		os_mkdirs(config);
-
-		if (!obs_startup("en-US", config, NULL)) {
-			fprintf(stderr, "obs_startup failed\n");
-			return 1;
-		}
-
-		struct obs_video_info ovi = {
-			.graphics_module = OBS_APP "/Contents/Frameworks/libobs-opengl.dylib",
-			.fps_num = 30,
-			.fps_den = 1,
-			.base_width = 1920,
-			.base_height = 1080,
-			.output_width = 1920,
-			.output_height = 1080,
-			.output_format = VIDEO_FORMAT_NV12,
-			.adapter = 0,
-			.gpu_conversion = true,
-			.colorspace = VIDEO_CS_709,
-			.range = VIDEO_RANGE_PARTIAL,
-			.scale_type = OBS_SCALE_BICUBIC,
-		};
-		int r = obs_reset_video(&ovi);
-		if (r != OBS_VIDEO_SUCCESS) {
-			fprintf(stderr, "obs_reset_video failed: %d\n", r);
-			return 1;
-		}
-
-		if (!load_module(OBS_APP "/Contents/PlugIns/image-source.plugin", "image-source") ||
-		    !load_module(plugin, "obs-power-blur"))
+		if (!start_obs(plugin, out))
 			return 1;
 
 		obs_data_t *is = obs_data_create();
@@ -165,12 +42,9 @@ int main(int argc, char **argv)
 		for (int i = 0; i < 200 && !obs_source_get_width(src); i++)
 			os_sleep_ms(10);
 
-		struct frame fr = {.w = obs_source_get_width(src), .h = obs_source_get_height(src)};
+		struct frame fr;
+		frame_init(&fr, obs_source_get_width(src), obs_source_get_height(src));
 		printf("image %ux%u\n", fr.w, fr.h);
-		obs_enter_graphics();
-		fr.tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
-		fr.stage = gs_stagesurface_create(fr.w, fr.h, GS_RGBA);
-		obs_leave_graphics();
 
 		/* Untouched input first, with the filter off. */
 		obs_source_set_enabled(filter, false);
@@ -216,37 +90,12 @@ int main(int argc, char **argv)
 		obs_data_set_int(fs, "view", 0);
 		obs_source_update(filter, fs);
 		const int n = 60;
-		uint64_t s = os_gettime_ns();
-		for (int i = 0; i < n; i++) {
-			render(&fr, src);
-			obs_enter_graphics();
-			gs_flush();
-			uint8_t *d;
-			uint32_t ls;
-			if (gs_stagesurface_map(fr.stage, &d, &ls))
-				gs_stagesurface_unmap(fr.stage);
-			obs_leave_graphics();
-		}
-		printf("%.2f ms per filtered %ux%u frame, render plus readback\n",
-		       (double)(os_gettime_ns() - s) / 1e6 / n, fr.w, fr.h);
+		printf("%.2f ms per filtered %ux%u frame, render plus readback\n", time_frames(&fr, src, n), fr.w, fr.h);
 		obs_source_set_enabled(filter, false);
-		s = os_gettime_ns();
-		for (int i = 0; i < n; i++) {
-			render(&fr, src);
-			obs_enter_graphics();
-			uint8_t *d;
-			uint32_t ls;
-			if (gs_stagesurface_map(fr.stage, &d, &ls))
-				gs_stagesurface_unmap(fr.stage);
-			obs_leave_graphics();
-		}
-		printf("%.2f ms per unfiltered frame, same measure\n", (double)(os_gettime_ns() - s) / 1e6 / n);
+		printf("%.2f ms per unfiltered frame, same measure\n", time_frames(&fr, src, n));
 
 		obs_data_release(fs);
-		obs_enter_graphics();
-		gs_texrender_destroy(fr.tr);
-		gs_stagesurface_destroy(fr.stage);
-		obs_leave_graphics();
+		frame_free(&fr);
 		obs_source_filter_remove(src, filter);
 		obs_source_release(filter);
 		obs_source_release(src);

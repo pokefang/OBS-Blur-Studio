@@ -7,7 +7,7 @@ One video filter, **Power Blur** (`power_blur_filter`), that blurs a source, a w
 - **Power window:** rectangle (with corner roundness) or circle/ellipse, with center, size, rotation, inner and outer feather, and Invert. Off blurs the whole frame. Inverted blurs outside the shape, which gives a blur vignette.
 - **Setup outline:** shows the window edge, its feather rings and its center while you adjust it, and stays off the live picture.
 
-On macOS there is a second filter, **Depth Blur** (`depth_blur_filter`): fake depth of field from a depth model, see [Depth Blur](#depth-blur-macos).
+On macOS there are two more filters driven by a depth model: **Depth Blur** (`depth_blur_filter`), fake depth of field, see [Depth Blur](#depth-blur-macos), and **Depth Key** (`depth_key_filter`), background removal without a green screen, see [Depth Key](#depth-key-macos).
 
 Status: prelaunch. See [Verification](#verification).
 
@@ -49,7 +49,7 @@ Depth Blur needs the depth model, which is not in git (about 50 MB). Fetch it on
 tools/fetch-depth-model.sh
 ```
 
-Without it the plugin still builds (CMake warns), and Depth Blur passes the picture through.
+Without it the plugin still builds (CMake warns), and Depth Blur and Depth Key pass the picture through.
 
 ## How each Blur target works
 
@@ -124,6 +124,7 @@ Blurs what is near or far, like a shallow depth of field, from a depth map that 
 How it works:
 
 - The model runs on its own thread at up to 30 depth maps a second, on a 518 x 392 copy of the frame. The render thread reads that copy back through a ring of three staging surfaces, so it never waits for the GPU or the model. Depth lags the picture by a few frames.
+- Depth Blur and Depth Key on the same source share one model (when Run the model on matches), so it runs once per frame. See [Sharing the depth model](#sharing-the-depth-model).
 - Depth is relative, so each depth map is stretched between its 2nd and 98th percentile, and those move slowly. Focus percentages are of that range, not of metres.
 - The depth map is upsampled with the full resolution picture as a guide (joint bilateral), so depth edges follow outlines instead of the model's coarse grid.
 - The blur gathers a disc of each pixel's own radius at half resolution (or smaller for big blurs). A sharp subject never smears into the blurred background behind it.
@@ -137,6 +138,53 @@ Depth Blur limits (prototype):
 - A blurred foreground object keeps a crisp silhouette against a sharp background: the blur does not spread past its own edge yet.
 - Changing Run the model on waits for the old model to finish loading, which can hold the settings window for a few seconds the first time.
 - macOS only. A Windows version would need another runtime (for example ONNX Runtime with DirectML).
+
+## Depth Key (macOS)
+
+Removes the background without a green screen: it keeps what is nearer than a chosen depth and makes the rest transparent. The output is premultiplied with real alpha, so the keyed source composites over whatever is beneath it in the scene. Good for keeping a person plus their desk and microphone and dropping the room. Same depth model as Depth Blur.
+
+| Setting | What it does |
+| --- | --- |
+| View | Result, Matte (kept white, removed black) or Overlay (the picture with the removed part darkened in red). |
+| Follow the nearest subject | On by default. Keeps the cutoff a set distance behind the nearest thing in the frame, so it follows you as you move. |
+| Keep behind subject | With Follow on: how far behind the nearest subject still stays. Raise it to keep a desk, chair or microphone. |
+| Cutoff | With Follow off: everything nearer than this stays. 0% is the nearest thing in the frame, 100% the farthest. |
+| Softness | Feathers the edge over this many pixels (0 to 32). |
+| Shrink / grow | Moves the edge in (positive) or out (negative) by this many pixels (-32 to 32). Shrink a little to drop a halo of background. |
+| Edge refine | How closely the edge follows outlines in the picture rather than the model's coarse grid. |
+| Invert | Keeps what is far instead. |
+| Smoothing | Steadies depth over time against flicker, as in Depth Blur. |
+| Run the model on | Neural Engine (default), GPU or Automatic. |
+
+How it works:
+
+- A matte is worked out at full resolution from the depth map, upsampled with the picture as a guide (the same joint bilateral refinement as Depth Blur, with its colour weight set by Edge refine).
+- With Softness or Shrink / grow set, the matte is box blurred on each axis. A box turns a hard edge into a straight ramp, which the output pass cuts at the level that moves the edge by exactly the Shrink / grow pixels, over a band as wide as Softness.
+- The output multiplies the input by the matte, premultiplied in linear light.
+
+Depth Key limits (first pass):
+
+- The cutoff is relative depth, not metres, and depth is a guess from one picture: a flat cutout or a poster can read as background, and anything at the same depth as you (a wall you lean on) stays.
+- The edge follows the model's 518 x 392 grid, refined only within about one depth texel. Hair and fine detail come out soft or cut. A light Shrink / grow with some Softness hides most of it.
+- The matte lags fast movement by a few frames (the readback ring plus the model time), so a quick hand can clip at its leading edge.
+
+## Sharing the depth model
+
+Depth filters on the same source join one depth worker per source, model and compute unit setting. The model runs once per frame; each filter keeps its own smoothing, auto focus or cutoff tracking, and output, worked out from that one result. Only the first filter to draw each video frame reads the frame back for the model; the others reuse its depth. The settings status line says when a model is shared.
+
+Filters on different sources, or with a different Run the model on, each get their own model. Two models compete for the Neural Engine: measured on an Apple M4, one model takes 23 to 29 ms per depth map, and two running at once take 42 to 48 ms each.
+
+Cost per frame on an Apple M4, 1376 x 768 still, OpenGL, from `tools/depth-e2e/run.sh ... key` (render thread time inside the filter chain, and frame time with 30 frames drawn back to back, which is mostly GPU time):
+
+| Filters on the source | Render thread | Frame, GPU bound |
+| --- | --- | --- |
+| None | 0.03 to 0.15 ms | 0.19 to 0.38 ms |
+| Depth Blur | 0.14 to 0.30 ms | 0.93 to 1.19 ms |
+| Depth Key, defaults (Softness 2 px) | 0.12 to 0.33 ms | 1.27 to 1.47 ms |
+| Depth Key, Softness and Shrink / grow 0 | 0.10 to 0.17 ms | 0.69 to 0.89 ms |
+| Depth Key then Depth Blur, one shared model | 0.14 to 0.38 ms | 0.98 to 1.20 ms |
+
+Ranges are over six runs. Both filters together measured no slower than Depth Key alone, which these numbers cannot explain; treat the frame column as a rough guide. The model itself runs off the render thread and is not in these numbers.
 
 ## Known limits
 
@@ -168,6 +216,7 @@ What has been checked so far, on macOS arm64:
 - **Shaders:** `tools/effect-check/check.sh /path/to/obs-studio` builds a harness from the real libobs effect parser and OpenGL shader translator, parses `data/effects/power-blur.effect` exactly as OBS does, then compiles every stage with `glslangValidator`: the GLSL OBS runs on macOS and Linux, and an approximation of the Direct3D 11 HLSL OBS runs on Windows (glslang's HLSL front end, not Microsoft's fxc). Needs `brew install glslang simde`, and a checkout with `libobs`, `libobs-opengl` and `deps/glad`.
 - **In OBS:** the blur was tried in OBS 33.0.3 on macOS. The setup outline has not been tried in OBS yet.
 - **Depth Blur:** `tools/depth-e2e/run.sh` starts libobs from OBS.app headless (OpenGL, its own config folder), loads the built plugin and OBS's image source, renders Depth Blur on a still image until the model answers, and saves each view as a PNG. Not yet tried in the OBS app.
+- **Depth Key:** `tools/depth-e2e/run.sh <plugin> <image> <out> key [sequence]` keys a still (each view, Manual cutoff, Shrink / grow and Edge refine variants), puts it in a scene over a colour layer to check the alpha composites in OBS, times it against Depth Blur and with both on one source, and plays a frame sequence (`tools/depth-quality/make_seq.py`) through it at 30 fps, saving every keyed frame. Not yet tried in the OBS app.
 - **Not yet checked:** the Windows build.
 
 ## Layout
@@ -180,8 +229,11 @@ src/power-blur-filter.c   the filter: settings, properties, render passes
 src/scene-items.c/.h      Layers below: draws scene items like libobs does
 src/live-state.c/.h       knows when OBS is streaming, recording or similar
 data/effects/power-blur.effect   shaders (down, up, Gaussian, directional, composite, outline)
-data/effects/depth-blur.effect   Depth Blur shaders (prep, down, blur radius, gather, composite)
-src/depth-blur-filter.c   Depth Blur: settings, readback ring, render passes
+data/effects/depth.effect        Depth Blur and Depth Key shaders (prep, blur radius, gather, matte, key)
+src/depth-blur-filter.c   Depth Blur: settings, render passes
+src/depth-key-filter.c    Depth Key: settings, render passes
+src/depth-input.c/.h      render thread side of depth: readback ring, depth upload
+src/depth-share.c/.h      one depth worker per source, shared by depth filters; model choice
 src/depth-worker.c/.h     runs the model on its own thread
 src/depth-post.c/.h       range normalizing, smoothing over time, auto focus
 src/depth-model.m/.h      Core ML wrapper with a plain C interface
@@ -189,7 +241,7 @@ models/                   the depth model, fetched by tools/fetch-depth-model.sh
 data/locale/en-US.ini     all interface text
 tools/effect-check/       shader check without OBS
 tools/depth-bench/        depth model latency on this Mac
-tools/depth-e2e/          headless Depth Blur test through libobs
+tools/depth-e2e/          headless Depth Blur and Depth Key tests through libobs
 preview/                  interface preview (separate work)
 ```
 

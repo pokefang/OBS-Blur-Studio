@@ -451,7 +451,7 @@ static void dk_defaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, S_VIEW, VIEW_RESULT);
 	obs_data_set_default_bool(settings, S_AUTO, true);
 	obs_data_set_default_double(settings, S_CUTOFF, 30.0);
-	obs_data_set_default_double(settings, S_BEHIND, 15.0);
+	obs_data_set_default_double(settings, S_BEHIND, 35.0);
 	obs_data_set_default_double(settings, S_SOFTNESS, 2.0);
 	obs_data_set_default_double(settings, S_CHOKE, 0.0);
 	obs_data_set_default_double(settings, S_EDGE, 50.0);

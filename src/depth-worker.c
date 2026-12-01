@@ -21,6 +21,10 @@
  * of the Neural Engine (and power) than a live blur needs. */
 #define MAX_RATE_NS (1000000000ULL / 30ULL)
 
+/* A streaming model starts a new sequence after a pause this long (the
+ * source was hidden, say), so an old scene does not linger in its memory. */
+#define STREAM_RESET_NS 2000000000ULL
+
 /* One filter's view of the shared depth. `post` and `out` belong to the
  * worker thread; the render thread only flips the flags and reads `out`
  * under out_mutex. */
@@ -143,7 +147,14 @@ static void *worker_thread(void *data)
 	float *disparity = bmalloc(pixels * sizeof(float));
 
 	os_atomic_set_long(&w->state, PB_DEPTH_READY);
-	blog(LOG_INFO, "[depth-blur] Depth model loaded (%ux%u)", mw, mh);
+	const char *name = strrchr(w->model_path, '/');
+	const char *units = "automatic";
+	if (w->units == PB_COMPUTE_GPU)
+		units = "GPU";
+	else if (w->units == PB_COMPUTE_NEURAL_ENGINE)
+		units = "Neural Engine";
+	blog(LOG_INFO, "[depth-blur] Depth model %s loaded (%ux%u, %s)", name ? name + 1 : w->model_path, mw, mh, units);
+	const bool streaming = pb_depth_model_is_streaming(model);
 
 	float avg_ms = 0.0f;
 	uint64_t last_start = 0;
@@ -168,6 +179,8 @@ static void *worker_thread(void *data)
 		pthread_mutex_unlock(&w->in_mutex);
 		if (!fresh)
 			continue;
+		if (streaming && last_start && start - last_start > STREAM_RESET_NS)
+			pb_depth_model_reset(model);
 		last_start = start;
 
 		if (!pb_depth_model_run(model, frame, mw * 4, disparity))

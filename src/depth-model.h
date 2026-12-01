@@ -9,9 +9,13 @@
  */
 
 /*
- * A monocular depth model behind a plain C interface. On macOS it runs
- * Depth Anything V2 Small through Core ML (depth-model.m). It has no libobs
- * dependency, so the latency bench and the headless test can use it too.
+ * A monocular depth model behind a plain C interface. On macOS it runs a
+ * Core ML model (depth-model.m): Depth Anything V2 Small, one image in and
+ * one depth image out, or the Video Depth Anything Small streaming step,
+ * which also takes temporal caches. The streaming model keeps its own frame
+ * history, so the caller just runs one frame after another either way. It
+ * has no libobs dependency, so the latency bench and the headless test can
+ * use it too.
  *
  * Not thread safe: create, run and destroy one model on one thread.
  */
@@ -48,6 +52,13 @@ void pb_depth_model_size(const struct pb_depth_model *m, uint32_t *width, uint32
  * Writes width * height floats of relative inverse depth: larger is nearer,
  * with no fixed scale. Returns false on failure. */
 bool pb_depth_model_run(struct pb_depth_model *m, const uint8_t *bgra, uint32_t linesize, float *out);
+
+/* True for a streaming (video) model, whose output depends on the frames
+ * before. */
+bool pb_depth_model_is_streaming(const struct pb_depth_model *m);
+/* Forgets the frame history of a streaming model, so the next frame starts
+ * a new sequence. Does nothing for a still image model. */
+void pb_depth_model_reset(struct pb_depth_model *m);
 
 #ifdef __cplusplus
 }

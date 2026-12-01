@@ -1,0 +1,52 @@
+/*
+ * Power Blur for OBS Studio
+ * Copyright (C) 2026 Design Buff LLC
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ */
+
+/*
+ * One depth worker per source, model and compute units, shared by every
+ * depth filter on that source. Depth Blur and Depth Key on one camera then
+ * run the model once per frame instead of twice.
+ *
+ * The model choice sits here too, so a second model (for example a steadier
+ * video model) is a new pb_depth_model_id and a file name, nothing more.
+ */
+
+#pragma once
+
+#include "depth-worker.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum pb_depth_model_id {
+	PB_MODEL_DA2_SMALL = 0, /* Depth Anything V2 Small, Apple Core ML fp16 */
+};
+
+struct pb_depth_share;
+
+/* Joins (or starts) the worker for `key` (the filter's parent source),
+ * `model` and `units`. Never waits for the model to load. */
+struct pb_depth_share *pb_depth_share_acquire(const void *key, enum pb_depth_model_id model,
+					      enum pb_compute_units units);
+/* Leaves the worker. The last one out stops it. With `wait` false that
+ * happens on a helper thread, since the model may still be loading, so it
+ * is safe on the render thread. Filter destroy waits, so no thread outlives
+ * the module when OBS quits. */
+void pb_depth_share_release(struct pb_depth_share *s, bool wait);
+
+struct pb_depth_worker *pb_depth_share_worker(const struct pb_depth_share *s);
+/* This filter's consumer id in the worker, or -1 when the worker is full. */
+int pb_depth_share_consumer(const struct pb_depth_share *s);
+/* How many filters use this worker. */
+int pb_depth_share_users(const struct pb_depth_share *s);
+
+#ifdef __cplusplus
+}
+#endif

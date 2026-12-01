@@ -21,6 +21,21 @@
  * of the Neural Engine (and power) than a live blur needs. */
 #define MAX_RATE_NS (1000000000ULL / 30ULL)
 
+/* One filter's view of the shared depth. `post` and `out` belong to the
+ * worker thread; the render thread only flips the flags and reads `out`
+ * under out_mutex. */
+struct consumer {
+	bool used;    /* taken by a filter */
+	bool primed;  /* worker has set up post and out */
+	bool removed; /* filter left; worker frees post on its next pass */
+	float smoothing;
+	enum pb_focus_mode mode;
+	struct pb_depth_post post;
+	uint16_t *out;
+	float out_focus;
+	uint64_t out_seq;
+};
+
 struct pb_depth_worker {
 	pthread_t thread;
 	bool thread_started;
@@ -36,17 +51,68 @@ struct pb_depth_worker {
 	pthread_mutex_t in_mutex;
 	uint8_t *in_frame;
 	bool in_fresh;
+	uint64_t claimed_frame;
 
-	/* Newest depth map for the render thread. */
+	/* Consumers and their newest depth maps. */
 	pthread_mutex_t out_mutex;
-	uint16_t *out_depth;
-	float out_focus;
-	uint64_t out_seq;
+	struct consumer consumers[PB_DEPTH_MAX_CONSUMERS];
 
-	volatile long smoothing_milli;
-	volatile long focus_mode;
 	volatile long ms_x100;
 };
+
+static void free_consumer(struct consumer *c)
+{
+	if (c->primed)
+		pb_depth_post_free(&c->post);
+	bfree(c->out);
+	memset(c, 0, sizeof(*c));
+}
+
+/* Runs each consumer's post processing on one model result. The slow part
+ * (percentiles, smoothing) runs without the lock, on state only this thread
+ * touches. */
+static void post_consumers(struct pb_depth_worker *w, const float *disparity, uint32_t mw, uint32_t mh)
+{
+	const size_t pixels = (size_t)mw * mh;
+	bool active[PB_DEPTH_MAX_CONSUMERS] = {0};
+	float smoothing[PB_DEPTH_MAX_CONSUMERS];
+	enum pb_focus_mode mode[PB_DEPTH_MAX_CONSUMERS];
+
+	pthread_mutex_lock(&w->out_mutex);
+	for (int i = 0; i < PB_DEPTH_MAX_CONSUMERS; i++) {
+		struct consumer *c = &w->consumers[i];
+		if (c->removed)
+			free_consumer(c);
+		if (!c->used)
+			continue;
+		if (!c->primed) {
+			pb_depth_post_init(&c->post, mw, mh);
+			c->out = bzalloc(pixels * sizeof(uint16_t));
+			c->primed = true;
+		}
+		active[i] = true;
+		smoothing[i] = c->smoothing;
+		mode[i] = c->mode;
+	}
+	pthread_mutex_unlock(&w->out_mutex);
+
+	float focus[PB_DEPTH_MAX_CONSUMERS];
+	for (int i = 0; i < PB_DEPTH_MAX_CONSUMERS; i++)
+		if (active[i])
+			focus[i] = pb_depth_post_process(&w->consumers[i].post, disparity, smoothing[i], mode[i]);
+
+	pthread_mutex_lock(&w->out_mutex);
+	for (int i = 0; i < PB_DEPTH_MAX_CONSUMERS; i++) {
+		struct consumer *c = &w->consumers[i];
+		if (!active[i] || c->removed)
+			continue;
+		for (size_t p = 0; p < pixels; p++)
+			c->out[p] = (uint16_t)(c->post.depth[p] * 65535.0f + 0.5f);
+		c->out_focus = focus[i];
+		c->out_seq++;
+	}
+	pthread_mutex_unlock(&w->out_mutex);
+}
 
 static void *worker_thread(void *data)
 {
@@ -72,14 +138,9 @@ static void *worker_thread(void *data)
 	w->height = mh;
 	w->in_frame = bzalloc(pixels * 4);
 	pthread_mutex_unlock(&w->in_mutex);
-	pthread_mutex_lock(&w->out_mutex);
-	w->out_depth = bzalloc(pixels * sizeof(uint16_t));
-	pthread_mutex_unlock(&w->out_mutex);
 
 	uint8_t *frame = bmalloc(pixels * 4);
 	float *disparity = bmalloc(pixels * sizeof(float));
-	struct pb_depth_post post;
-	pb_depth_post_init(&post, mw, mh);
 
 	os_atomic_set_long(&w->state, PB_DEPTH_READY);
 	blog(LOG_INFO, "[depth-blur] Depth model loaded (%ux%u)", mw, mh);
@@ -116,19 +177,9 @@ static void *worker_thread(void *data)
 		avg_ms = avg_ms > 0.0f ? avg_ms + (ms - avg_ms) * 0.1f : ms;
 		os_atomic_set_long(&w->ms_x100, (long)(avg_ms * 100.0f));
 
-		const float smoothing = (float)os_atomic_load_long(&w->smoothing_milli) / 1000.0f;
-		const enum pb_focus_mode mode = (enum pb_focus_mode)os_atomic_load_long(&w->focus_mode);
-		const float focus = pb_depth_post_process(&post, disparity, smoothing, mode);
-
-		pthread_mutex_lock(&w->out_mutex);
-		for (size_t i = 0; i < pixels; i++)
-			w->out_depth[i] = (uint16_t)(post.depth[i] * 65535.0f + 0.5f);
-		w->out_focus = focus;
-		w->out_seq++;
-		pthread_mutex_unlock(&w->out_mutex);
+		post_consumers(w, disparity, mw, mh);
 	}
 
-	pb_depth_post_free(&post);
 	bfree(frame);
 	bfree(disparity);
 	pb_depth_model_destroy(model);
@@ -140,7 +191,6 @@ struct pb_depth_worker *pb_depth_worker_create(const char *model_path, enum pb_c
 	struct pb_depth_worker *w = bzalloc(sizeof(*w));
 	w->model_path = model_path ? bstrdup(model_path) : NULL;
 	w->units = units;
-	w->smoothing_milli = 600;
 	pthread_mutex_init(&w->in_mutex, NULL);
 	pthread_mutex_init(&w->out_mutex, NULL);
 	os_sem_init(&w->wake, 0);
@@ -164,8 +214,9 @@ void pb_depth_worker_destroy(struct pb_depth_worker *w)
 	os_sem_destroy(w->wake);
 	pthread_mutex_destroy(&w->in_mutex);
 	pthread_mutex_destroy(&w->out_mutex);
+	for (int i = 0; i < PB_DEPTH_MAX_CONSUMERS; i++)
+		free_consumer(&w->consumers[i]);
 	bfree(w->in_frame);
-	bfree(w->out_depth);
 	bfree(w->model_path);
 	bfree(w);
 }
@@ -183,10 +234,56 @@ void pb_depth_worker_size(struct pb_depth_worker *w, uint32_t *width, uint32_t *
 	pthread_mutex_unlock(&w->in_mutex);
 }
 
-void pb_depth_worker_set_params(struct pb_depth_worker *w, float smoothing, enum pb_focus_mode mode)
+int pb_depth_worker_add_consumer(struct pb_depth_worker *w)
 {
-	os_atomic_set_long(&w->smoothing_milli, (long)(smoothing * 1000.0f));
-	os_atomic_set_long(&w->focus_mode, (long)mode);
+	int id = -1;
+	pthread_mutex_lock(&w->out_mutex);
+	for (int i = 0; i < PB_DEPTH_MAX_CONSUMERS; i++) {
+		struct consumer *c = &w->consumers[i];
+		/* A slot the worker has not freed yet is still busy. */
+		if (!c->used && !c->removed) {
+			c->used = true;
+			c->smoothing = 0.6f;
+			c->mode = PB_FOCUS_MANUAL;
+			id = i;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&w->out_mutex);
+	return id;
+}
+
+void pb_depth_worker_remove_consumer(struct pb_depth_worker *w, int id)
+{
+	if (id < 0 || id >= PB_DEPTH_MAX_CONSUMERS)
+		return;
+	pthread_mutex_lock(&w->out_mutex);
+	struct consumer *c = &w->consumers[id];
+	if (c->used) {
+		c->used = false;
+		if (c->primed)
+			c->removed = true;
+	}
+	pthread_mutex_unlock(&w->out_mutex);
+}
+
+void pb_depth_worker_set_params(struct pb_depth_worker *w, int id, float smoothing, enum pb_focus_mode mode)
+{
+	if (id < 0 || id >= PB_DEPTH_MAX_CONSUMERS)
+		return;
+	pthread_mutex_lock(&w->out_mutex);
+	w->consumers[id].smoothing = smoothing;
+	w->consumers[id].mode = mode;
+	pthread_mutex_unlock(&w->out_mutex);
+}
+
+bool pb_depth_worker_claim_frame(struct pb_depth_worker *w, uint64_t frame_time)
+{
+	pthread_mutex_lock(&w->in_mutex);
+	const bool first = w->claimed_frame != frame_time;
+	w->claimed_frame = frame_time;
+	pthread_mutex_unlock(&w->in_mutex);
+	return first;
 }
 
 void pb_depth_worker_submit(struct pb_depth_worker *w, const uint8_t *bgra, uint32_t linesize)
@@ -202,14 +299,17 @@ void pb_depth_worker_submit(struct pb_depth_worker *w, const uint8_t *bgra, uint
 	os_sem_post(w->wake);
 }
 
-bool pb_depth_worker_fetch(struct pb_depth_worker *w, uint64_t *seq, uint16_t *depth, float *focus)
+bool pb_depth_worker_fetch(struct pb_depth_worker *w, int id, uint64_t *seq, uint16_t *depth, float *focus)
 {
+	if (id < 0 || id >= PB_DEPTH_MAX_CONSUMERS)
+		return false;
 	bool got = false;
 	pthread_mutex_lock(&w->out_mutex);
-	if (w->out_depth && w->out_seq > *seq) {
-		memcpy(depth, w->out_depth, (size_t)w->width * w->height * sizeof(uint16_t));
-		*focus = w->out_focus;
-		*seq = w->out_seq;
+	struct consumer *c = &w->consumers[id];
+	if (c->used && c->primed && c->out_seq > *seq) {
+		memcpy(depth, c->out, (size_t)c->post.width * c->post.height * sizeof(uint16_t));
+		*focus = c->out_focus;
+		*seq = c->out_seq;
 		got = true;
 	}
 	pthread_mutex_unlock(&w->out_mutex);

@@ -1,0 +1,92 @@
+/*
+ * Power Blur for OBS Studio
+ * Copyright (C) 2026 Design Buff LLC
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ */
+
+/*
+ * The render thread side of depth, shared by Depth Blur and Depth Key:
+ *   - joins the depth worker for the filter's source (depth-share.c),
+ *   - scales each frame to the model input (the effect's Prep technique),
+ *     copies it into a ring of staging surfaces and hands the one staged
+ *     PB_DEPTH_RING frames ago to the worker, so mapping never waits for
+ *     the GPU,
+ *   - uploads the newest finished depth map as a 16 bit texture.
+ */
+
+#pragma once
+
+#include <obs-module.h>
+#include <util/threading.h>
+
+#include "depth-share.h"
+
+#define PB_DEPTH_RING 3
+
+struct pb_depth_input {
+	gs_effect_t *effect; /* has a Prep technique, `image` and `texel` */
+	gs_eparam_t *p_image;
+	gs_eparam_t *p_texel;
+	gs_texrender_t *prep_tr;
+
+	/* Model input readback and depth upload, sized to the model. */
+	uint32_t dw, dh;
+	gs_stagesurf_t *stage[PB_DEPTH_RING];
+	bool staged[PB_DEPTH_RING];
+	int stage_next;
+	gs_texture_t *depth_tex;
+	uint16_t *depth_buf;
+	uint64_t seq;
+	bool have_depth;
+	float auto_focus;
+
+	/* The render thread swaps the share when the source or the compute
+	 * units change; the properties view reads it under this lock. */
+	pthread_mutex_t mutex;
+	struct pb_depth_share *share;
+	const void *key;
+	enum pb_depth_model_id model;
+	enum pb_compute_units units;       /* wanted */
+	enum pb_compute_units share_units; /* of the joined worker */
+	float smoothing;
+	enum pb_focus_mode mode;
+};
+
+struct pb_depth_status {
+	enum pb_depth_state state;
+	float ms;  /* average model time, 0 until known */
+	int users; /* depth filters sharing the model on this source */
+};
+
+void pb_depth_input_init(struct pb_depth_input *in, gs_effect_t *effect);
+/* Leaves the worker (waiting for it if it was the last user) and frees the
+ * graphics resources. */
+void pb_depth_input_free(struct pb_depth_input *in);
+
+/* From update. Never waits. */
+void pb_depth_input_configure(struct pb_depth_input *in, enum pb_compute_units units, float smoothing,
+			      enum pb_focus_mode mode);
+
+/* Render thread. Joins the worker for `key` (the parent source) if needed
+ * and returns true once the model is loaded and the depth resources exist. */
+bool pb_depth_input_ready(struct pb_depth_input *in, const void *key);
+
+/* Render thread, blending off. Sends `frame` towards the model (once per
+ * video frame across all filters sharing the worker) and uploads new depth. */
+void pb_depth_input_exchange(struct pb_depth_input *in, gs_texture_t *frame);
+
+/* The small frame the model input is made from; guides edge refinement. */
+gs_texture_t *pb_depth_input_guide(struct pb_depth_input *in);
+
+struct pb_depth_status pb_depth_input_status(struct pb_depth_input *in);
+/* The status line both filters show at the top of their settings. */
+void pb_depth_status_text(char *buf, size_t size, const struct pb_depth_status *st);
+
+/* Renders the filter's input (the source and the filters before this one)
+ * into `tr`, premultiplied, blending off. NULL when there is nothing. */
+gs_texture_t *pb_depth_render_input(obs_source_t *context, gs_texrender_t *tr, uint32_t w, uint32_t h,
+				    enum gs_color_format format, enum gs_color_space space);

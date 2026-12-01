@@ -27,10 +27,14 @@ if(APPLE)
   enable_language(OBJC)
   target_sources(${PROJECT_NAME} PRIVATE
     src/depth-blur-filter.c
+    src/depth-input.c
+    src/depth-input.h
     src/depth-model.h
     src/depth-model.m
     src/depth-post.c
     src/depth-post.h
+    src/depth-share.c
+    src/depth-share.h
     src/depth-worker.c
     src/depth-worker.h)
   set_source_files_properties(src/depth-model.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")

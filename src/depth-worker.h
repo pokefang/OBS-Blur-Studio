@@ -13,6 +13,10 @@
  * waits for it. The render thread hands over the newest small frame and
  * picks up the newest finished depth map; frames that arrive while the model
  * is busy replace each other, so the worker always works on the latest one.
+ *
+ * Several filters on one source share a worker (depth-share.c), so the model
+ * runs once per frame. Each filter is a consumer with its own smoothing,
+ * auto focus and output, worked out from the same model run.
  */
 
 #pragma once
@@ -45,14 +49,27 @@ enum pb_depth_state pb_depth_worker_state(struct pb_depth_worker *w);
 /* The model input size, once the state is ready. */
 void pb_depth_worker_size(struct pb_depth_worker *w, uint32_t *width, uint32_t *height);
 
-void pb_depth_worker_set_params(struct pb_depth_worker *w, float smoothing, enum pb_focus_mode mode);
+/* Most filters that can share one worker. */
+#define PB_DEPTH_MAX_CONSUMERS 8
+
+/* Adds a consumer and returns its id, or -1 when all are taken. Never waits
+ * for the model. */
+int pb_depth_worker_add_consumer(struct pb_depth_worker *w);
+void pb_depth_worker_remove_consumer(struct pb_depth_worker *w, int id);
+
+void pb_depth_worker_set_params(struct pb_depth_worker *w, int id, float smoothing, enum pb_focus_mode mode);
+
+/* True the first time it is called for a given video frame time, so only
+ * one of the filters sharing the worker sends each frame. */
+bool pb_depth_worker_claim_frame(struct pb_depth_worker *w, uint64_t frame_time);
 
 /* Copies a BGRA frame of the model input size for the worker. Cheap. */
 void pb_depth_worker_submit(struct pb_depth_worker *w, const uint8_t *bgra, uint32_t linesize);
 
-/* If a depth map newer than `*seq` is ready, copies it as 16 bit (0 near,
- * 65535 far), stores the auto focus depth (-1 for manual) and returns true. */
-bool pb_depth_worker_fetch(struct pb_depth_worker *w, uint64_t *seq, uint16_t *depth, float *focus);
+/* If a depth map newer than `*seq` is ready for consumer `id`, copies it as
+ * 16 bit (0 near, 65535 far), stores the auto focus depth (-1 for manual)
+ * and returns true. */
+bool pb_depth_worker_fetch(struct pb_depth_worker *w, int id, uint64_t *seq, uint16_t *depth, float *focus);
 
 /* Average model time of recent frames, in milliseconds. */
 float pb_depth_worker_ms(struct pb_depth_worker *w);

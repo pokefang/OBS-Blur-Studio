@@ -51,6 +51,14 @@ tools/fetch-depth-model.sh
 
 Without it the plugin still builds (CMake warns), and Depth Blur and Depth Key pass the picture through.
 
+The optional **Stable** depth model (see [Depth model](#depth-model-standard-or-stable)) is not downloaded ready made: nobody hosts a converted copy. This script fetches the original source and weights (both Apache-2.0, pinned and checked by SHA-256) and converts them on your Mac, in a minute or two:
+
+```sh
+tools/fetch-stable-model.sh
+```
+
+It needs Python 3.9 to 3.12. The first run makes a virtual environment with torch and coremltools in `models/.venv-stable` (about 1 GB); set `PY=/path/to/python` to use one you already have (packages in `tools/depth-quality/requirements-stable.txt`). The next build bundles the result. Without it the build still works and Stable shows greyed out as "not in this build".
+
 ## How each Blur target works
 
 | Target | Put the filter on | What gets blurred |
@@ -119,12 +127,13 @@ Blurs what is near or far, like a shallow depth of field, from a depth map that 
 | Falloff | How far past the range the blur takes to reach Max blur. |
 | Max blur | Largest blur radius, 0 to 64 px. |
 | Smoothing | Steadies depth over time against flicker; big changes still follow quickly. |
-| Run the model on | Neural Engine (default), GPU or Automatic. |
+| Depth model | Standard (default) or Stable. See [Depth model](#depth-model-standard-or-stable). |
+| Run the model on | Neural Engine (default), GPU or Automatic. Standard only: Stable always runs on the GPU, so the choice is hidden. |
 
 How it works:
 
 - The model runs on its own thread at up to 30 depth maps a second, on a 518 x 392 copy of the frame. The render thread reads that copy back through a ring of three staging surfaces, so it never waits for the GPU or the model. Depth lags the picture by a few frames.
-- Depth Blur and Depth Key on the same source share one model (when Run the model on matches), so it runs once per frame. See [Sharing the depth model](#sharing-the-depth-model).
+- Depth Blur and Depth Key on the same source share one model (when Depth model and Run the model on match), so it runs once per frame. See [Sharing the depth model](#sharing-the-depth-model).
 - Depth is relative, so each depth map is stretched between its 2nd and 98th percentile, and those move slowly. Focus percentages are of that range, not of metres.
 - The depth map is upsampled with the full resolution picture as a guide (joint bilateral), so depth edges follow outlines instead of the model's coarse grid.
 - The blur gathers a disc of each pixel's own radius at half resolution (or smaller for big blurs). A sharp subject never smears into the blurred background behind it.
@@ -136,7 +145,7 @@ Depth Blur limits (prototype):
 - Depth is a guess from one picture. Mirrors, glass, screens and flat posters can come out at the wrong depth.
 - The frame is stretched to the model's 4:3 input, so very wide or tall sources lose some depth detail.
 - A blurred foreground object keeps a crisp silhouette against a sharp background: the blur does not spread past its own edge yet.
-- Changing Run the model on waits for the old model to finish loading, which can hold the settings window for a few seconds the first time.
+- Changing Depth model or Run the model on loads the new model beside the old one, which keeps the depth coming until the new one is ready, so nothing waits. The old one stops on its own thread.
 - macOS only. A Windows version would need another runtime (for example ONNX Runtime with DirectML).
 
 ## Depth Key (macOS)
@@ -154,7 +163,8 @@ Removes the background without a green screen: it keeps what is nearer than a ch
 | Edge refine | How closely the edge follows outlines in the picture rather than the model's coarse grid. |
 | Invert | Keeps what is far instead. |
 | Smoothing | Steadies depth over time against flicker, as in Depth Blur. |
-| Run the model on | Neural Engine (default), GPU or Automatic. |
+| Depth model | Standard (default) or Stable, as in Depth Blur. |
+| Run the model on | Neural Engine (default), GPU or Automatic. Standard only, as in Depth Blur. |
 
 How it works:
 
@@ -168,11 +178,31 @@ Depth Key limits (first pass):
 - The edge follows the model's 518 x 392 grid, refined only within about one depth texel. Hair and fine detail come out soft or cut. A light Shrink / grow with some Softness hides most of it.
 - The matte lags fast movement by a few frames (the readback ring plus the model time), so a quick hand can clip at its leading edge.
 
+## Depth model: Standard or Stable
+
+Both depth filters can use either model, so you can compare them live on your own camera.
+
+| | Standard | Stable |
+| --- | --- | --- |
+| Model | Apple's Core ML [Depth Anything V2 Small](https://huggingface.co/apple/coreml-depth-anything-v2-small), Apache-2.0 | [Video Depth Anything Small](https://huggingface.co/depth-anything/Video-Depth-Anything-Small), Apache-2.0, converted locally |
+| Runs on | Neural Engine, GPU or Automatic | GPU only |
+| Time per depth map, Apple M4 (model alone) | 23 ms on the Neural Engine | 72 ms |
+| Frame to frame flicker (model alone, `tools/depth-quality`) | 1.20 | 0.41 (about 3 times steadier) |
+| In the bundle | Always (fetched before building) | Only if `tools/fetch-stable-model.sh` was run before building |
+
+Stable is a video model: besides the frame it takes what it saw in up to 31 earlier frames (kept as the first frame of the sequence, an older frame that moves along 41 frames behind, and the newest frames, as the reference streaming code does), so depth holds still where the picture does. It starts a fresh sequence after a pause of 2 seconds without frames. Its edges are as crisp as Standard's and the two agree on the layout of the scene (98% in the quality test).
+
+Why GPU only: on the Neural Engine Stable's first load compiles for about 43 minutes and it then takes 590 ms per depth map. On the GPU it shares the chip OBS draws with, so watch your frame times with it on a busy scene.
+
+The status line at the top of the settings says which model runs, on what, and its time per depth map, for example "Stable depth model (GPU): 72 ms per depth map." If the settings ask for Stable and the build does not have it, Standard runs instead and the status line says so.
+
+Stable uses more memory: about 80 MB of temporal caches plus up to about 110 MB of frame history, on top of the model.
+
 ## Sharing the depth model
 
-Depth filters on the same source join one depth worker per source, model and compute unit setting. The model runs once per frame; each filter keeps its own smoothing, auto focus or cutoff tracking, and output, worked out from that one result. Only the first filter to draw each video frame reads the frame back for the model; the others reuse its depth. The settings status line says when a model is shared.
+Depth filters on the same source join one depth worker per source, Depth model and Run the model on setting. The model runs once per frame; each filter keeps its own smoothing, auto focus or cutoff tracking, and output, worked out from that one result. Only the first filter to draw each video frame reads the frame back for the model; the others reuse its depth. The settings status line says when a model is shared.
 
-Filters on different sources, or with a different Run the model on, each get their own model. Two models compete for the Neural Engine: measured on an Apple M4, one model takes 23 to 29 ms per depth map, and two running at once take 42 to 48 ms each.
+Filters on different sources, or with a different Depth model or Run the model on, each get their own model. Two models compete for the Neural Engine: measured on an Apple M4, one model takes 23 to 29 ms per depth map, and two running at once take 42 to 48 ms each.
 
 Cost per frame on an Apple M4, 1376 x 768 still, OpenGL, from `tools/depth-e2e/run.sh ... key` (render thread time inside the filter chain, and frame time with 30 frames drawn back to back, which is mostly GPU time):
 
@@ -217,6 +247,7 @@ What has been checked so far, on macOS arm64:
 - **In OBS:** the blur was tried in OBS 33.0.3 on macOS. The setup outline has not been tried in OBS yet.
 - **Depth Blur:** `tools/depth-e2e/run.sh` starts libobs from OBS.app headless (OpenGL, its own config folder), loads the built plugin and OBS's image source, renders Depth Blur on a still image until the model answers, and saves each view as a PNG. Not yet tried in the OBS app.
 - **Depth Key:** `tools/depth-e2e/run.sh <plugin> <image> <out> key [sequence]` keys a still (each view, Manual cutoff, Shrink / grow and Edge refine variants), puts it in a scene over a colour layer to check the alpha composites in OBS, times it against Depth Blur and with both on one source, and plays a frame sequence (`tools/depth-quality/make_seq.py`) through it at 30 fps, saving every keyed frame. Not yet tried in the OBS app.
+- **Depth model choice:** `tools/depth-e2e/run.sh <plugin> <image> <out> models <sequence>` plays a moving sequence through Depth Blur's Depth map view on Standard, on Stable, while switching between them, and with the filter off as a control, then times a still on each model; `tools/depth-e2e/model-compare.py <sequence> <out>` turns that into flicker, lag after each switch and render thread times. `E2E_MODEL=stable` runs the Depth Blur and Depth Key tests on Stable. Not yet tried in the OBS app.
 - **Not yet checked:** the Windows build.
 
 ## Layout
@@ -237,11 +268,12 @@ src/depth-share.c/.h      one depth worker per source, shared by depth filters; 
 src/depth-worker.c/.h     runs the model on its own thread
 src/depth-post.c/.h       range normalizing, smoothing over time, auto focus
 src/depth-model.m/.h      Core ML wrapper with a plain C interface
-models/                   the depth model, fetched by tools/fetch-depth-model.sh (not in git)
+models/                   the depth models, from tools/fetch-depth-model.sh and tools/fetch-stable-model.sh (not in git)
 data/locale/en-US.ini     all interface text
 tools/effect-check/       shader check without OBS
 tools/depth-bench/        depth model latency on this Mac
-tools/depth-e2e/          headless Depth Blur and Depth Key tests through libobs
+tools/depth-e2e/          headless Depth Blur and Depth Key tests through libobs, model comparison
+tools/depth-quality/      depth model flicker and edge checks, model conversion
 preview/                  interface preview (separate work)
 ```
 

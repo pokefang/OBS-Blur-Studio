@@ -114,11 +114,11 @@ print(f"switch run: lag median {np.median(lags):.0f} frames, p95 {np.percentile(
       f"(frame {int(lags.argmax())})")
 changes = [t for t in range(1, len(models)) if models[t] != models[t - 1]]
 for t in changes:
-    window = refs[t:t + 15]
+    window = refs[t:t + 45]
     follow = next((k for k, r in enumerate(window) if r == ("stable" if models[t] else "standard")), None)
     print(f"  switch to {'Stable' if models[t] else 'Standard':8s} at frame {t:3d}: looks like the "
           f"{'new' if follow is not None else 'old'} model after "
-          f"{follow if follow is not None else '>15'} frames, max lag in the next 15 frames {lags[t:t + 15].max()}")
+          f"{follow if follow is not None else '>45'} frames, max lag in the next 45 frames {lags[t:t + 45].max()}")
 
 # Pictures.
 for t in (45, 135):

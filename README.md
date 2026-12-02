@@ -203,7 +203,7 @@ Removes the background around a person without a green screen, like Depth Key, b
 | Softness | Feathers the edge over this many pixels (0 to 32, default 1.5). |
 | Shrink / grow | Moves the edge in (positive) or out (negative) by this many pixels. |
 | Edge refine | How closely the edge follows outlines in the picture instead of the model's coarse cutout (default 100%). |
-| Faster edges | Off by default. Fits the edge on the frame the cutout was made from and moves it onto the current picture: about 1.2 frames behind instead of 2, but an edge moving fast can look see-through. |
+| Faster edges | Off by default. Fits the edge on the frame the cutout was made from and moves it onto the current picture: about 0.8 frames behind instead of 2, but an edge moving fast can look see-through. |
 
 How it works:
 
@@ -212,31 +212,32 @@ How it works:
 - Keep only the person runs on the small matte on the model's thread (`src/subject-lock.c`), about 1 ms:
   - The person tracker (Vision upper body boxes, faces and body pose, about 8 ms, on its own thread beside the model) finds the main person: the biggest, and the same one as before when it is still there. Around them it draws a soft zone over head, shoulders, torso and arms, widening below the shoulders and open to the bottom of the frame, and the matte fades out away from it. The tracker runs a frame or two behind the matte, so the zone leaves room for that. When nobody is found (turned away, covered) the zone holds for half a second, then relaxes to the whole frame over 1.5 seconds.
   - The matte is split into connected regions. A region stays when it holds the person's face, chest or a pose joint, or for about a second when it was kept before and sits in the zone (a hand the pose missed). Without the tracker the biggest region stays. Islands go. Kept regions keep a few pixels around them, so their soft edges stay.
-  - No popping: matte that was already there and is newly kept (something touching you) fades in over a few frames, and anything dropped fades out the same way. Matte that is new this frame (your own edge moving) is kept at once, so the lock adds no lag: measured 2.0 frames behind with it and without it.
+  - No popping: matte that was already there and is newly kept (something touching you) fades in over a few frames, and a region that is dropped fades out as a whole over a few frames, even while it moves. Matte that is new this frame (your own edge moving) is kept at once, so the lock adds no lag: measured 1.95 to 1.98 frames behind with it and without it.
 - Shrink / grow and Softness work as in Depth Key.
 
 Measured on an Apple M4, OpenGL, through libobs (`tools/depth-e2e/run.sh ... person lag`, a 1280 x 720 sequence of a person sliding left and right at 360 px a second, then a cut to the mirror image; `tools/person-seg/measure.py`):
 
 | Setup | Behind while moving | Frames to recover from a cut (50%, 90%) |
 | --- | --- | --- |
-| Person Key, defaults | 2.0 frames | 2, 2 |
-| Person Key, Keep only the person off | 2.0 frames | 2 to 3, 2 to 3 |
-| Person Key, Faster edges | 0.8 to 1.6 frames | 2 to 3, 2 to 3 |
-| Depth Key, defaults | 3.1 to 4.0 frames | 3 to 5, 3 to 5 |
+| Person Key, defaults | 1.95 to 1.98 frames | 2, 2 |
+| Person Key, Keep only the person off | 1.95 to 1.97 frames | 2, 2 |
+| Person Key, Keep only the person without the zone | 1.95 to 1.97 frames | 2, 2 |
+| Person Key, Faster edges | 0.79 frames | 2, 2 |
+| Depth Key, defaults | 3.1 to 4.0 frames | 3 to 4, 3 to 4 |
 
-Ranges are over three to four runs; Depth Key varies with how busy the Neural Engine is. Render thread time per frame stayed under 6 ms in the final runs (median about 1 ms), and under 25 ms in every run, including while Depth Blur's person option loaded and dropped the person model every second.
+Ranges are over three separate runs, each figure the lower and higher of the right and left moves; Depth Key varies with how busy the Neural Engine is. The test renders once per tick of OBS's video thread, as OBS does; an earlier version paced itself on its own clock, drifted against the video frame time, and measured 2 or 3 frames at random. Render thread time per frame stayed under 14 ms (median about 1 ms) in these runs, including while Depth Blur's person option loaded and dropped the person model every second.
 
 Containment (`tools/depth-e2e/run.sh ... person contain`, a `tools/person-seg/make_contain_seq.py` sequence: you hold still while a smaller copy of your head and shoulders, then a tall patch of your own skin and shirt texture, slides in from the side until it touches you, holds, and slides away; `tools/person-seg/contain-measure.py`). Matte on the distractor while it is away from you, and on you:
 
 | Setup | Lookalike, away | Patch, away | You (1 is whole) |
 | --- | --- | --- | --- |
-| Keep only the person off | 0.83 | 0.11 | 1.00 |
-| Keep only the person, no zone | 0.02 to 0.03 | 0.00 | 1.00 |
-| Defaults | 0.02 to 0.03 | 0.00 | 1.00 |
+| Keep only the person off | 0.85 | 0.09 | 1.00 |
+| Keep only the person, no zone | 0.03 | 0.00 | 1.00 |
+| Defaults | 0.03 | 0.00 | 1.00 |
 
 Person Key limits (first pass):
 
-- Something that touches you and sits inside the zone joins you: in the test the lookalike, pressed against your head, is kept while it touches (0.62 to 0.68) and fades out about a second after it moves off. The Safety box can cut such a spot for good.
+- Something that touches you and sits inside the zone joins you: in the test the lookalike, pressed against your head, is kept while it touches (0.67) and fades out about a second after it moves off. The Safety box can cut such a spot for good.
 - The main person is the biggest one Vision finds. A second person who is bigger, or nearer, takes over, and only one person is kept.
 - The edge follows the guided filter's 512 x 288 fit: fine hair comes out soft, and a background close to your colour (dark cap against a dark room) can leave a faint rim. A little Shrink / grow hides it.
 - Depth is not used to drop things far behind you. The depth model would add its own 3 or more frames of lag and a second model on the Neural Engine, which is the opposite of what the Person Key is for.

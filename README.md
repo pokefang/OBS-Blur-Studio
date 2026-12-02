@@ -126,13 +126,13 @@ Blurs what is near or far, like a shallow depth of field, from a depth map that 
 | Focus range | How far either side of the focus distance stays fully sharp. |
 | Falloff | How far past the range the blur takes to reach Max blur. |
 | Max blur | Largest blur radius, 0 to 64 px. |
-| Smoothing | Steadies depth over time against flicker; big changes still follow quickly. |
+| Smoothing | Steadies depth over time against flicker; big changes still follow quickly. Set in time, so it settles as fast with a slower model. |
 | Depth model | Standard (default) or Stable. See [Depth model](#depth-model-standard-or-stable). |
 | Run the model on | Neural Engine (default), GPU or Automatic. Standard only: Stable always runs on the GPU, so the choice is hidden. |
 
 How it works:
 
-- The model runs on its own thread at up to 30 depth maps a second, on a 518 x 392 copy of the frame. The render thread reads that copy back through a ring of three staging surfaces, so it never waits for the GPU or the model. Depth lags the picture by a few frames.
+- The model runs on its own thread at up to 30 depth maps a second, on a 518 x 392 copy of the frame. The render thread reads that copy back one frame after it asked for it, so it does not wait for the GPU or the model. Depth trails the picture by about 100 ms with Standard and 200 to 300 ms with Stable; the status line shows the measured figure.
 - Depth Blur and Depth Key on the same source share one model (when Depth model and Run the model on match), so it runs once per frame. See [Sharing the depth model](#sharing-the-depth-model).
 - Depth is relative, so each depth map is stretched between its 2nd and 98th percentile, and those move slowly. Focus percentages are of that range, not of metres.
 - The depth map is upsampled with the full resolution picture as a guide (joint bilateral), so depth edges follow outlines instead of the model's coarse grid.
@@ -194,9 +194,18 @@ Stable is a video model: besides the frame it takes what it saw in up to 31 earl
 
 Why GPU only: on the Neural Engine Stable's first load compiles for about 43 minutes and it then takes 590 ms per depth map. On the GPU it shares the chip OBS draws with, so watch your frame times with it on a busy scene.
 
-The status line at the top of the settings says which model runs, on what, and its time per depth map, for example "Stable depth model (GPU): 72 ms per depth map." If the settings ask for Stable and the build does not have it, Standard runs instead and the status line says so.
+The status line at the top of the settings says which model runs, on what, its time per depth map and how far the depth trails the picture, for example "Stable depth model (GPU): 87 ms per depth map, 191 ms behind the picture." If the settings ask for Stable and the build does not have it, Standard runs instead and the status line says so.
 
 Measured through the plugin itself (`tools/depth-e2e/run.sh ... models`, Depth Blur's Depth map view, 90-frame pan, zoom and moving cutout played forward and back at 30 fps, Apple M4 while other work kept the machine busy): frame to frame flicker 0.59 to 0.70% for Standard against 0.20 to 0.21% for Stable, about 3 times steadier, after the plugin's own smoothing. Stable's own time was 77 to 85 ms per depth map when the machine was quiet and 120 to 600 ms when it was not (its GPU is shared). Switching back and forth while the sequence plays kept every frame under 50 ms on the render thread, and the depth never stood still longer than with either model alone.
+
+How far depth trails a moving subject, measured with `tools/depth-e2e/run.sh ... lag` (a cutout that moves at 12 px a frame, then stops, then a cut; Depth Blur's Depth map view, which is the depth Depth Key cuts with; Apple M4; median of three runs, frames at 30 fps):
+
+| | While moving | Settled after a stop | After a cut |
+| --- | --- | --- | --- |
+| Standard | 4 frames | 11 | 5 |
+| Stable | 9 frames | 9 | 6 |
+
+Stable trails by about 5 frames more than Standard because each of its depth maps takes 3 to 4 times as long and shares the GPU with OBS. The model itself barely trails: with smoothing off its lag matches how old its depth is. Before smoothing was set in time and the readback shortened, Stable trailed by 14.5 frames while moving and took 16 to settle; Standard by 6 and 13.
 
 Stable uses more memory: about 80 MB of temporal caches plus up to about 110 MB of frame history, on top of the model.
 
@@ -249,6 +258,7 @@ What has been checked so far, on macOS arm64:
 - **In OBS:** the blur was tried in OBS 33.0.3 on macOS. The setup outline has not been tried in OBS yet.
 - **Depth Blur:** `tools/depth-e2e/run.sh` starts libobs from OBS.app headless (OpenGL, its own config folder), loads the built plugin and OBS's image source, renders Depth Blur on a still image until the model answers, and saves each view as a PNG. Not yet tried in the OBS app.
 - **Depth Key:** `tools/depth-e2e/run.sh <plugin> <image> <out> key [sequence]` keys a still (each view, Manual cutoff, Shrink / grow and Edge refine variants), puts it in a scene over a colour layer to check the alpha composites in OBS, times it against Depth Blur and with both on one source, and plays a frame sequence (`tools/depth-quality/make_seq.py`) through it at 30 fps, saving every keyed frame. Not yet tried in the OBS app.
+- **Depth lag:** `tools/depth-e2e/run.sh <plugin> <image> <out> lag <sequence>` plays a `tools/depth-quality/make_lag_seq.py` sequence (a cutout that moves, stops, moves back, then a cut to the mirror image) through Depth Blur's Depth map view on each model, with and without smoothing, and prints the plugin's timing log; `tools/depth-e2e/lag-measure.py <sequence> <out>` turns it into lag while moving, settling after a stop, and the step response to the cut. Not yet tried in the OBS app.
 - **Depth model choice:** `tools/depth-e2e/run.sh <plugin> <image> <out> models <sequence>` plays a moving sequence through Depth Blur's Depth map view on Standard, on Stable, while switching between them, and with the filter off as a control, then times a still on each model; `tools/depth-e2e/model-compare.py <sequence> <out>` turns that into flicker, lag after each switch and render thread times, and the test prints each model load and switch with the frame it happened on. `E2E_MODEL=stable` runs the Depth Blur and Depth Key tests on Stable. Not yet tried in the OBS app.
 - **Not yet checked:** the Windows build.
 

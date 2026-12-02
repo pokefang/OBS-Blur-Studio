@@ -14,7 +14,8 @@
  * lag: a tools/person-seg/make_person_seq.py folder (a person sliding over
  *   a room, then a cut to the mirror image). For each setup below a fresh
  *   filter in its Matte view (Depth Blur: Depth map) plays the sequence
- *   frame exact at 30 fps after the model has settled on the first frame.
+ *   frame exact, one frame per tick of OBS's 30 fps video thread, after the
+ *   model has settled on the first frame.
  *   Every frame is kept, scaled to 640x360 and one channel, in
  *   <setup>/masks_640x360.u8, for tools/person-seg/measure.py. Prints the
  *   render thread time per frame (median, worst) and the status line.
@@ -175,9 +176,16 @@ static double play(const char *out, const char *name, obs_source_t *src, obs_sou
 	printf("%s: model running after %.1f s\n", name, wait_matte(&fr, src, filter, 600.0));
 	render_for(&fr, src, 3.0);
 
-	const uint64_t period = 1000000000ULL / 30ULL;
-	uint64_t next = os_gettime_ns();
+	/* One render per video frame, right after the video thread's tick, as
+	 * OBS itself renders. A loop on its own 30 fps clock drifts against
+	 * the video frame time, so now and then two renders share one frame
+	 * time; the second does not feed the model (only one render per frame
+	 * time does), and the matte shows a frame later for a while. */
+	uint64_t tick = obs_get_video_frame_time();
 	for (int i = 0; i < total; i++) {
+		while (obs_get_video_frame_time() == tick)
+			os_sleep_ms(1);
+		tick = obs_get_video_frame_time();
 		if (mid)
 			mid(filter, i);
 		os_atomic_set_long(&seq_data.current, i);
@@ -197,8 +205,6 @@ static double play(const char *out, const char *name, obs_source_t *src, obs_sou
 			gs_stagesurface_unmap(fr.stage);
 		}
 		obs_leave_graphics();
-		next += period;
-		os_sleepto_ns(next);
 	}
 	os_atomic_set_long(&log_frame, -1);
 	print_status(name, filter);

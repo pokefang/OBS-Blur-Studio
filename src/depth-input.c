@@ -233,23 +233,39 @@ void pb_depth_input_exchange(struct pb_depth_input *in, gs_texture_t *frame)
 			uint32_t linesize;
 			if (gs_stagesurface_map(in->stage[slot], &data, &linesize)) {
 				if (feed)
-					pb_depth_worker_submit(worker, data, linesize);
+					pb_depth_worker_submit(worker, data, linesize, in->stage_time[slot]);
 				if (feed_next)
-					pb_depth_worker_submit(next, data, linesize);
+					pb_depth_worker_submit(next, data, linesize, in->stage_time[slot]);
 				gs_stagesurface_unmap(in->stage[slot]);
 			}
 		}
 		gs_stage_texture(in->stage[slot], small);
+		in->stage_time[slot] = frame_time;
 		in->staged[slot] = true;
 		in->stage_next = (slot + 1) % PB_DEPTH_RING;
 	}
 
 	float focus;
-	if (pb_depth_worker_fetch(worker, id, &in->seq, in->depth_buf, &focus)) {
+	if (pb_depth_worker_fetch(worker, id, &in->seq, in->depth_buf, &focus, &in->depth_time)) {
 		gs_texture_set_image(in->depth_tex, (const uint8_t *)in->depth_buf, in->dw * sizeof(uint16_t), false);
 		in->have_depth = true;
 		if (focus >= 0.0f)
 			in->auto_focus = focus;
+	}
+
+	/* How far the depth on screen trails the picture: readback ring,
+	 * waiting for the model, the model itself, and waiting to be drawn. */
+	if (in->have_depth && in->depth_time && frame_time > in->depth_time) {
+		const float behind = (float)(frame_time - in->depth_time) / 1e6f;
+		const float avg = (float)os_atomic_load_long(&in->behind_x100) / 100.0f;
+		os_atomic_set_long(&in->behind_x100, (long)((avg > 0.0f ? avg + (behind - avg) * 0.05f : behind) * 100.0f));
+		if (frame_time - in->timing_logged > 5000000000ULL) {
+			in->timing_logged = frame_time;
+			blog(LOG_DEBUG,
+			     "[depth] timing: frame %.0f ms old when the model starts, model %.0f ms, "
+			     "depth shown %.0f ms behind",
+			     pb_depth_worker_start_age_ms(worker), pb_depth_worker_ms(worker), behind);
+		}
 	}
 }
 
@@ -277,6 +293,7 @@ struct pb_depth_status pb_depth_input_status(struct pb_depth_input *in)
 		st.model = in->share_model;
 		st.units = in->share_units;
 		st.ms = pb_depth_worker_ms(w);
+		st.behind_ms = (float)os_atomic_load_long(&in->behind_x100) / 100.0f;
 		st.users = pb_depth_share_users(in->share);
 	}
 	pthread_mutex_unlock(&in->mutex);
@@ -311,7 +328,8 @@ void pb_depth_status_text(char *buf, size_t size, const struct pb_depth_status *
 	else if (st->state == PB_DEPTH_LOADING)
 		snprintf(buf, size, obs_module_text("DepthBlur.Status.Loading"), name);
 	else if (st->ms > 0.0f)
-		snprintf(buf, size, obs_module_text("DepthBlur.Status.Running"), name, units_name(st->units), st->ms);
+		snprintf(buf, size, obs_module_text("DepthBlur.Status.Running"), name, units_name(st->units), st->ms,
+			 st->behind_ms);
 	else
 		snprintf(buf, size, obs_module_text("DepthBlur.Status.Ready"), name, units_name(st->units));
 

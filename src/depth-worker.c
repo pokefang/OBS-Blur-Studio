@@ -38,6 +38,7 @@ struct consumer {
 	uint16_t *out;
 	float out_focus;
 	uint64_t out_seq;
+	uint64_t out_time; /* video frame time of the frame `out` was made from */
 };
 
 struct pb_depth_worker {
@@ -54,6 +55,7 @@ struct pb_depth_worker {
 	/* Newest frame from the render thread. */
 	pthread_mutex_t in_mutex;
 	uint8_t *in_frame;
+	uint64_t in_time;
 	bool in_fresh;
 	uint64_t claimed_frame;
 
@@ -62,6 +64,7 @@ struct pb_depth_worker {
 	struct consumer consumers[PB_DEPTH_MAX_CONSUMERS];
 
 	volatile long ms_x100;
+	volatile long start_age_x100; /* frame age when the model starts on it */
 };
 
 static void free_consumer(struct consumer *c)
@@ -75,7 +78,8 @@ static void free_consumer(struct consumer *c)
 /* Runs each consumer's post processing on one model result. The slow part
  * (percentiles, smoothing) runs without the lock, on state only this thread
  * touches. */
-static void post_consumers(struct pb_depth_worker *w, const float *disparity, uint32_t mw, uint32_t mh)
+static void post_consumers(struct pb_depth_worker *w, const float *disparity, uint32_t mw, uint32_t mh,
+			   uint64_t frame_time)
 {
 	const size_t pixels = (size_t)mw * mh;
 	bool active[PB_DEPTH_MAX_CONSUMERS] = {0};
@@ -113,6 +117,7 @@ static void post_consumers(struct pb_depth_worker *w, const float *disparity, ui
 		for (size_t p = 0; p < pixels; p++)
 			c->out[p] = (uint16_t)(c->post.depth[p] * 65535.0f + 0.5f);
 		c->out_focus = focus[i];
+		c->out_time = frame_time;
 		c->out_seq++;
 	}
 	pthread_mutex_unlock(&w->out_mutex);
@@ -156,7 +161,7 @@ static void *worker_thread(void *data)
 	blog(LOG_INFO, "[depth-blur] Depth model %s loaded (%ux%u, %s)", name ? name + 1 : w->model_path, mw, mh, units);
 	const bool streaming = pb_depth_model_is_streaming(model);
 
-	float avg_ms = 0.0f;
+	float avg_ms = 0.0f, avg_age = -1.0f;
 	uint64_t last_start = 0;
 
 	while (!w->stop) {
@@ -173,6 +178,7 @@ static void *worker_thread(void *data)
 
 		pthread_mutex_lock(&w->in_mutex);
 		const bool fresh = w->in_fresh;
+		const uint64_t frame_time = w->in_time;
 		if (fresh)
 			memcpy(frame, w->in_frame, pixels * 4);
 		w->in_fresh = false;
@@ -182,6 +188,11 @@ static void *worker_thread(void *data)
 		if (streaming && last_start && start - last_start > STREAM_RESET_NS)
 			pb_depth_model_reset(model);
 		last_start = start;
+		if (frame_time && start > frame_time) {
+			const float age = (float)(start - frame_time) / 1e6f;
+			avg_age = avg_age >= 0.0f ? avg_age + (age - avg_age) * 0.1f : age;
+			os_atomic_set_long(&w->start_age_x100, (long)(avg_age * 100.0f));
+		}
 
 		if (!pb_depth_model_run(model, frame, mw * 4, disparity))
 			continue;
@@ -190,7 +201,7 @@ static void *worker_thread(void *data)
 		avg_ms = avg_ms > 0.0f ? avg_ms + (ms - avg_ms) * 0.1f : ms;
 		os_atomic_set_long(&w->ms_x100, (long)(avg_ms * 100.0f));
 
-		post_consumers(w, disparity, mw, mh);
+		post_consumers(w, disparity, mw, mh, frame_time);
 	}
 
 	bfree(frame);
@@ -299,20 +310,22 @@ bool pb_depth_worker_claim_frame(struct pb_depth_worker *w, uint64_t frame_time)
 	return first;
 }
 
-void pb_depth_worker_submit(struct pb_depth_worker *w, const uint8_t *bgra, uint32_t linesize)
+void pb_depth_worker_submit(struct pb_depth_worker *w, const uint8_t *bgra, uint32_t linesize, uint64_t frame_time)
 {
 	pthread_mutex_lock(&w->in_mutex);
 	if (w->in_frame) {
 		for (uint32_t y = 0; y < w->height; y++)
 			memcpy(w->in_frame + (size_t)y * w->width * 4, bgra + (size_t)y * linesize,
 			       (size_t)w->width * 4);
+		w->in_time = frame_time;
 		w->in_fresh = true;
 	}
 	pthread_mutex_unlock(&w->in_mutex);
 	os_sem_post(w->wake);
 }
 
-bool pb_depth_worker_fetch(struct pb_depth_worker *w, int id, uint64_t *seq, uint16_t *depth, float *focus)
+bool pb_depth_worker_fetch(struct pb_depth_worker *w, int id, uint64_t *seq, uint16_t *depth, float *focus,
+			   uint64_t *frame_time)
 {
 	if (id < 0 || id >= PB_DEPTH_MAX_CONSUMERS)
 		return false;
@@ -322,6 +335,7 @@ bool pb_depth_worker_fetch(struct pb_depth_worker *w, int id, uint64_t *seq, uin
 	if (c->used && c->primed && c->out_seq > *seq) {
 		memcpy(depth, c->out, (size_t)c->post.width * c->post.height * sizeof(uint16_t));
 		*focus = c->out_focus;
+		*frame_time = c->out_time;
 		*seq = c->out_seq;
 		got = true;
 	}
@@ -342,4 +356,9 @@ uint64_t pb_depth_worker_maps(struct pb_depth_worker *w, int id)
 float pb_depth_worker_ms(struct pb_depth_worker *w)
 {
 	return (float)os_atomic_load_long(&w->ms_x100) / 100.0f;
+}
+
+float pb_depth_worker_start_age_ms(struct pb_depth_worker *w)
+{
+	return (float)os_atomic_load_long(&w->start_age_x100) / 100.0f;
 }

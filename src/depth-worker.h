@@ -63,19 +63,25 @@ void pb_depth_worker_set_params(struct pb_depth_worker *w, int id, float smoothi
  * one of the filters sharing the worker sends each frame. */
 bool pb_depth_worker_claim_frame(struct pb_depth_worker *w, uint64_t frame_time);
 
-/* Copies a BGRA frame of the model input size for the worker. Cheap. */
-void pb_depth_worker_submit(struct pb_depth_worker *w, const uint8_t *bgra, uint32_t linesize);
+/* Copies a BGRA frame of the model input size for the worker. Cheap.
+ * `frame_time` is the video frame time it was taken from. */
+void pb_depth_worker_submit(struct pb_depth_worker *w, const uint8_t *bgra, uint32_t linesize, uint64_t frame_time);
 
 /* If a depth map newer than `*seq` is ready for consumer `id`, copies it as
  * 16 bit (0 near, 65535 far), stores the auto focus depth (-1 for manual)
- * and returns true. */
-bool pb_depth_worker_fetch(struct pb_depth_worker *w, int id, uint64_t *seq, uint16_t *depth, float *focus);
+ * and the video frame time of the frame it was made from, and returns
+ * true. */
+bool pb_depth_worker_fetch(struct pb_depth_worker *w, int id, uint64_t *seq, uint16_t *depth, float *focus,
+			   uint64_t *frame_time);
 
 /* How many depth maps consumer `id` has been given so far. */
 uint64_t pb_depth_worker_maps(struct pb_depth_worker *w, int id);
 
 /* Average model time of recent frames, in milliseconds. */
 float pb_depth_worker_ms(struct pb_depth_worker *w);
+/* Average age of a frame when the model starts on it (readback ring plus
+ * waiting for the model), in milliseconds. */
+float pb_depth_worker_start_age_ms(struct pb_depth_worker *w);
 
 #ifdef __cplusplus
 }

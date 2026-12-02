@@ -41,12 +41,16 @@ struct pb_depth_input {
 	uint32_t dw, dh;
 	gs_stagesurf_t *stage[PB_DEPTH_RING];
 	bool staged[PB_DEPTH_RING];
+	uint64_t stage_time[PB_DEPTH_RING]; /* video frame time of each staged frame */
 	int stage_next;
 	gs_texture_t *depth_tex;
 	uint16_t *depth_buf;
 	uint64_t seq;
 	bool have_depth;
 	float auto_focus;
+	uint64_t depth_time;       /* video frame time the shown depth was made from */
+	volatile long behind_x100; /* how far the shown depth trails the picture, ms */
+	uint64_t timing_logged;
 
 	/* The render thread swaps the share when the source, the model or the
 	 * compute units change; the properties view reads it under this lock.
@@ -72,6 +76,7 @@ struct pb_depth_status {
 	enum pb_compute_units units;
 	bool model_missing;
 	float ms;  /* average model time, 0 until known */
+	float behind_ms; /* how far the shown depth trails the picture */
 	int users; /* depth filters sharing the model on this source */
 };
 

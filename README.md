@@ -291,4 +291,6 @@ preview/                  interface preview (separate work)
 
 ## License
 
-GPL-2.0-or-later, the same as OBS Studio. Parts of `src/scene-items.c` follow `libobs/obs-scene.c`. See `COPYING`.
+GPL-3.0-or-later. See `COPYING`.
+
+The Person Key runs RobustVideoMatting, which is GPL-3.0, so the whole plugin is GPL-3.0-or-later. Parts of `src/scene-items.c` follow `libobs/obs-scene.c` (GPL-2.0-or-later, which allows GPL-3.0). The models are not part of this repository: each fetch script downloads the original weights from their authors and converts them on your Mac.

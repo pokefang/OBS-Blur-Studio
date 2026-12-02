@@ -5,7 +5,7 @@
 #   tools/depth-e2e/run.sh /path/to/build/obs-power-blur.plugin image.png out_dir key [sequence_dir]
 #   tools/depth-e2e/run.sh /path/to/build/obs-power-blur.plugin image.png out_dir models sequence_dir
 #   tools/depth-e2e/run.sh /path/to/build/obs-power-blur.plugin image.png out_dir lag lag_sequence_dir
-#   tools/depth-e2e/run.sh /path/to/build/obs-power-blur.plugin image.png out_dir person still|lag|contain [seq_dir]
+#   tools/depth-e2e/run.sh /path/to/build/obs-power-blur.plugin image.png out_dir person still|lag|contain|align [seq_dir]
 #
 # E2E_MODEL=stable runs the first two on the Stable depth model. The third
 # compares Standard and Stable and switches between them; then run

@@ -28,6 +28,13 @@
  *   keeps every matte as above; tools/person-seg/contain-measure.py scores
  *   them and, with --sheet, saves a contact sheet PNG.
  *
+ * align: the same kind of sequence as lag, through the Person Key's Result
+ *   view with and without "Line up video with the cutout", and Depth Blur
+ *   with the person outline lined up. Every frame is kept as RGBA at
+ *   640x360 in <setup>/rgba_640x360.u8; tools/person-seg/align-measure.py
+ *   finds which input frame each output picture is (the delay) and how far
+ *   the cutout's alpha is from that frame's true outline.
+ *
  * Uses its own empty config folder, so it never touches the OBS profile.
  */
 
@@ -146,7 +153,12 @@ struct setup {
 	bool zone;
 	bool snap;
 	bool box;
+	bool align; /* Result view with Line up video with the cutout */
+	bool result; /* Result view, keeping colour and alpha */
 };
+
+/* 4 keeps every frame as RGBA (rgba_640x360.u8) instead of one channel. */
+static int keep_channels = 1;
 
 static int cmp_d(const void *a, const void *b)
 {
@@ -167,7 +179,8 @@ static double play(const char *out, const char *name, obs_source_t *src, obs_sou
 	frame_init(&fr, seq_data.w, seq_data.h);
 	const uint32_t ow = 640, oh = 360;
 	const int total = seq_data.count;
-	uint8_t *kept = calloc((size_t)total * ow * oh, 1);
+	const uint32_t ch = (uint32_t)keep_channels;
+	uint8_t *kept = calloc((size_t)total * ow * oh * ch, 1);
 	double *cpu = calloc((size_t)total, sizeof(double));
 
 	log_run = name;
@@ -196,11 +209,13 @@ static double play(const char *out, const char *name, obs_source_t *src, obs_sou
 		uint8_t *data;
 		uint32_t linesize;
 		if (gs_stagesurface_map(fr.stage, &data, &linesize)) {
-			uint8_t *dst = kept + (size_t)i * ow * oh;
+			uint8_t *dst = kept + (size_t)i * ow * oh * ch;
 			for (uint32_t y = 0; y < oh; y++) {
 				const uint32_t sy = y * fr.h / oh;
 				for (uint32_t x = 0; x < ow; x++)
-					dst[(size_t)y * ow + x] = data[(size_t)sy * linesize + (size_t)(x * fr.w / ow) * 4];
+					for (uint32_t c = 0; c < ch; c++)
+						dst[((size_t)y * ow + x) * ch + c] =
+							data[(size_t)sy * linesize + (size_t)(x * fr.w / ow) * 4 + c];
 			}
 			gs_stagesurface_unmap(fr.stage);
 		}
@@ -209,9 +224,9 @@ static double play(const char *out, const char *name, obs_source_t *src, obs_sou
 	os_atomic_set_long(&log_frame, -1);
 	print_status(name, filter);
 
-	snprintf(path, sizeof(path), "%s/masks_%ux%u.u8", dir, ow, oh);
+	snprintf(path, sizeof(path), ch == 4 ? "%s/rgba_%ux%u.u8" : "%s/masks_%ux%u.u8", dir, ow, oh);
 	FILE *raw = fopen(path, "wb");
-	fwrite(kept, (size_t)ow * oh, (size_t)total, raw);
+	fwrite(kept, (size_t)ow * oh * ch, (size_t)total, raw);
 	fclose(raw);
 	free(kept);
 
@@ -229,7 +244,12 @@ static double play(const char *out, const char *name, obs_source_t *src, obs_sou
 static obs_source_t *make_filter(const struct setup *su)
 {
 	obs_data_t *fs = obs_data_create();
-	obs_data_set_int(fs, "view", 1);
+	obs_data_set_int(fs, "view", su->align || su->result ? 0 : 1);
+	obs_data_set_bool(fs, "line_up", su->align);
+	if (strcmp(su->filter, "depth_blur_filter") == 0) {
+		obs_data_set_bool(fs, "person_sharp", true);
+		obs_data_set_double(fs, "max_blur", 30.0);
+	}
 	if (strcmp(su->filter, "person_key_filter") == 0) {
 		obs_data_set_bool(fs, "subject_lock", su->lock);
 		obs_data_set_bool(fs, "subject_zone", su->zone);
@@ -307,6 +327,29 @@ static int run_lag(const char *seq, const char *out)
 	return 0;
 }
 
+/* Line up video with the cutout: the Result view, colour and alpha kept,
+ * with and without it, and Depth Blur with the person outline lined up. */
+static int run_align(const char *seq, const char *out)
+{
+	if (!load_sequence(seq))
+		return 1;
+	keep_channels = 4;
+	const struct setup setups[] = {
+		{"align-on", "person_key_filter", true, true, false, false, true, true},
+		{"align-off", "person_key_filter", true, true, false, false, false, true},
+		{"blur-align", "depth_blur_filter", false, false, false, false, true, true},
+	};
+	double worst = 0.0;
+	for (size_t i = 0; i < sizeof(setups) / sizeof(setups[0]); i++) {
+		const double w = run_setup(out, &setups[i]);
+		worst = w > worst ? w : worst;
+	}
+	printf("worst render thread frame over every run: %.2f ms\n", worst);
+	keep_channels = 1;
+	free_sequence();
+	return 0;
+}
+
 static int run_contain(const char *seq, const char *out)
 {
 	if (!load_sequence(seq))
@@ -331,7 +374,7 @@ int main(int argc, char **argv)
 {
 	@autoreleasepool {
 		if (argc < 5) {
-			fprintf(stderr, "usage: %s obs-power-blur.plugin image out_dir still|lag|contain [sequence_dir]\n",
+			fprintf(stderr, "usage: %s obs-power-blur.plugin image out_dir still|lag|contain|align [sequence_dir]\n",
 				argv[0]);
 			return 2;
 		}
@@ -348,6 +391,8 @@ int main(int argc, char **argv)
 			r = run_lag(argv[5], out);
 		else if (strcmp(mode, "contain") == 0 && argc > 5)
 			r = run_contain(argv[5], out);
+		else if (strcmp(mode, "align") == 0 && argc > 5)
+			r = run_align(argv[5], out);
 		else
 			fprintf(stderr, "unknown mode %s\n", mode);
 

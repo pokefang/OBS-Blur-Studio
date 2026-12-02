@@ -43,10 +43,15 @@ if(APPLE)
     src/depth-share.c
     src/depth-share.h
     src/depth-worker.c
-    src/depth-worker.h)
-  set_source_files_properties(src/depth-model.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    src/depth-worker.h
+    src/person-track.h
+    src/person-track.m
+    src/subject-lock.c
+    src/subject-lock.h)
+  set_source_files_properties(src/depth-model.m src/person-track.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_link_libraries(${PROJECT_NAME} PRIVATE
-    "-framework Foundation" "-framework CoreML" "-framework CoreVideo" "-framework Accelerate")
+    "-framework Foundation" "-framework CoreML" "-framework CoreVideo" "-framework Accelerate"
+    "-framework Vision")
 
   # Compiles models/<name>.mlpackage to .mlmodelc and copies it into the
   # bundle, if the package is there; otherwise says so at `missing_level`.

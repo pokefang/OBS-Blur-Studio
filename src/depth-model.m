@@ -36,6 +36,11 @@
  * is dropped. */
 #define MAX_HISTORY (GAP + 2)
 
+/* RobustVideoMatting: besides the image "src", the model takes four
+ * recurrent states r1i..r4i and returns alpha "pha" and the next states
+ * r1o..r4o. Zero states start a new sequence. */
+#define NUM_STATES 4
+
 struct cache {
 	void *array; /* MLMultiArray over `data`, fp16, contiguous */
 	uint16_t *data;
@@ -60,6 +65,12 @@ struct pb_depth_model {
 	uint16_t *spare[MAX_HISTORY + 1]; /* freed blocks, reused */
 	int spare_len;
 	uint64_t frames;
+
+	/* Recurrent matte models only: MLFeatureValues, retained. `state` is
+	 * what goes in on the next frame, `zero` the start of a sequence. */
+	bool matte;
+	void *state[NUM_STATES];
+	void *zero[NUM_STATES];
 };
 
 static void set_err(char *err, size_t size, NSString *msg)
@@ -300,6 +311,83 @@ static bool stream_run(struct pb_depth_model *m, float *out)
 	return true;
 }
 
+static bool read_output(CVPixelBufferRef buf, uint32_t w, uint32_t h, float *out);
+
+/* ------------------------------------------------------------------------- */
+/* Recurrent matte                                                            */
+
+static void set_state(struct pb_depth_model *m, int i, MLFeatureValue *v)
+{
+	if (m->state[i])
+		CFBridgingRelease(m->state[i]);
+	m->state[i] = (void *)CFBridgingRetain(v);
+}
+
+static bool setup_states(struct pb_depth_model *m, MLModelDescription *desc)
+{
+	for (int i = 0; i < NUM_STATES; i++) {
+		NSString *iname = [NSString stringWithFormat:@"r%di", i + 1];
+		NSString *oname = [NSString stringWithFormat:@"r%do", i + 1];
+		MLFeatureDescription *d = desc.inputDescriptionsByName[iname];
+		if (!d || d.type != MLFeatureTypeMultiArray || !desc.outputDescriptionsByName[oname])
+			return false;
+		MLMultiArrayConstraint *mc = d.multiArrayConstraint;
+		NSError *error = nil;
+		MLMultiArray *a = [[MLMultiArray alloc] initWithShape:mc.shape dataType:mc.dataType error:&error];
+		if (!a)
+			return false;
+		const size_t size = mc.dataType == MLMultiArrayDataTypeFloat16 ? 2 : 4;
+		if (@available(macOS 12.3, *)) {
+			[a getMutableBytesWithHandler:^(void *bytes, NSInteger len, NSArray<NSNumber *> *strides) {
+				(void)strides;
+				memset(bytes, 0, (size_t)len);
+			}];
+		} else {
+			memset(a.dataPointer, 0, (size_t)a.count * size);
+		}
+		m->zero[i] = (void *)CFBridgingRetain([MLFeatureValue featureValueWithMultiArray:a]);
+		set_state(m, i, (__bridge MLFeatureValue *)m->zero[i]);
+	}
+	m->matte = true;
+	return true;
+}
+
+/* One matte step on the image in m->input. Keeps the new states for the
+ * next frame. */
+static bool matte_run(struct pb_depth_model *m, float *out)
+{
+	MLModel *model = (__bridge MLModel *)m->model;
+	NSString *in_name = (__bridge NSString *)m->input_name;
+	NSString *out_name = (__bridge NSString *)m->output_name;
+
+	NSMutableDictionary *feed = [NSMutableDictionary dictionaryWithCapacity:NUM_STATES + 1];
+	feed[in_name] = [MLFeatureValue featureValueWithPixelBuffer:m->input];
+	for (int i = 0; i < NUM_STATES; i++)
+		feed[[NSString stringWithFormat:@"r%di", i + 1]] = (__bridge MLFeatureValue *)m->state[i];
+
+	NSError *error = nil;
+	MLDictionaryFeatureProvider *features = [[MLDictionaryFeatureProvider alloc] initWithDictionary:feed
+												  error:&error];
+	if (!features)
+		return false;
+	id<MLFeatureProvider> result = [model predictionFromFeatures:features error:&error];
+	if (!result)
+		return false;
+
+	MLFeatureValue *next[NUM_STATES];
+	for (int i = 0; i < NUM_STATES; i++) {
+		next[i] = [result featureValueForName:[NSString stringWithFormat:@"r%do", i + 1]];
+		if (!next[i] || next[i].type != MLFeatureTypeMultiArray)
+			return false;
+	}
+	CVPixelBufferRef pha = [result featureValueForName:out_name].imageBufferValue;
+	if (!pha || !read_output(pha, m->width, m->height, out))
+		return false;
+	for (int i = 0; i < NUM_STATES; i++)
+		set_state(m, i, next[i]);
+	return true;
+}
+
 struct pb_depth_model *pb_depth_model_create(const char *path, enum pb_compute_units units, char *err,
 					     size_t err_size)
 {
@@ -316,7 +404,8 @@ struct pb_depth_model *pb_depth_model_create(const char *path, enum pb_compute_u
 		}
 
 		/* One image in, and depth out as an image or, for a streaming
-		 * model, as a multiarray named "depth". */
+		 * model, as a multiarray named "depth"; or for a recurrent matte
+		 * model, alpha out as the image "pha". */
 		MLModelDescription *desc = model.modelDescription;
 		MLFeatureDescription *in = nil, *out = nil;
 		for (MLFeatureDescription *d in desc.inputDescriptionsByName.allValues)
@@ -326,10 +415,13 @@ struct pb_depth_model *pb_depth_model_create(const char *path, enum pb_compute_u
 			if (d.type == MLFeatureTypeImage)
 				out = d;
 		const bool streaming = desc.inputDescriptionsByName[@"c0"] != nil;
+		const bool matte = desc.inputDescriptionsByName[@"r1i"] != nil;
 		if (streaming)
 			out = desc.outputDescriptionsByName[@"depth"];
+		if (matte)
+			out = desc.outputDescriptionsByName[@"pha"];
 		if (!in || !out) {
-			set_err(err, err_size, @"the model does not take an image and return depth");
+			set_err(err, err_size, @"the model does not take an image and return depth or a matte");
 			return NULL;
 		}
 
@@ -356,6 +448,11 @@ struct pb_depth_model *pb_depth_model_create(const char *path, enum pb_compute_u
 			set_err(err, err_size, @"the streaming model's caches are not [rows, 31, cols] fp16");
 			return NULL;
 		}
+		if (matte && !setup_states(m, desc)) {
+			pb_depth_model_destroy(m);
+			set_err(err, err_size, @"the matte model does not have recurrent states r1i..r4i and r1o..r4o");
+			return NULL;
+		}
 		return m;
 	}
 }
@@ -376,6 +473,12 @@ void pb_depth_model_destroy(struct pb_depth_model *m)
 		for (int i = 0; i < NUM_CACHES; i++)
 			if (m->caches[i].array)
 				CFBridgingRelease(m->caches[i].array);
+		for (int i = 0; i < NUM_STATES; i++) {
+			if (m->state[i])
+				CFBridgingRelease(m->state[i]);
+			if (m->zero[i])
+				CFBridgingRelease(m->zero[i]);
+		}
 	}
 	for (int i = 0; i < NUM_CACHES; i++)
 		free(m->caches[i].data);
@@ -388,6 +491,12 @@ void pb_depth_model_destroy(struct pb_depth_model *m)
 
 void pb_depth_model_reset(struct pb_depth_model *m)
 {
+	if (m->matte) {
+		@autoreleasepool {
+			for (int i = 0; i < NUM_STATES; i++)
+				set_state(m, i, (__bridge MLFeatureValue *)m->zero[i]);
+		}
+	}
 	for (int i = 0; i < m->history_len; i++)
 		release_block(m, m->history[i]);
 	m->history_len = 0;
@@ -396,7 +505,12 @@ void pb_depth_model_reset(struct pb_depth_model *m)
 
 bool pb_depth_model_is_streaming(const struct pb_depth_model *m)
 {
-	return m->streaming;
+	return m->streaming || m->matte;
+}
+
+enum pb_model_output pb_depth_model_output(const struct pb_depth_model *m)
+{
+	return m->matte ? PB_OUTPUT_MATTE : PB_OUTPUT_DEPTH;
 }
 
 void pb_depth_model_size(const struct pb_depth_model *m, uint32_t *width, uint32_t *height)
@@ -450,6 +564,8 @@ bool pb_depth_model_run(struct pb_depth_model *m, const uint8_t *bgra, uint32_t 
 
 		if (m->streaming)
 			return stream_run(m, out);
+		if (m->matte)
+			return matte_run(m, out);
 
 		MLModel *model = (__bridge MLModel *)m->model;
 		NSString *in_name = (__bridge NSString *)m->input_name;

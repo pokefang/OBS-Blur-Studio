@@ -23,6 +23,11 @@
  *     than three, with no render stalls even with a second GPU model
  *     running (tools/depth-e2e/lag-e2e.m, model-e2e.m),
  *   - uploads the newest finished depth map as a 16 bit texture.
+ *
+ * The Person Key and Depth Blur's person outline use it the same way with
+ * the person model: the "depth map" is then the person matte (65535 is the
+ * person), and it can also bring the model's own input frame (for the
+ * guided filter) and where the person is.
  */
 
 #pragma once
@@ -52,6 +57,13 @@ struct pb_depth_input {
 	bool have_depth;
 	float auto_focus;
 	uint64_t depth_time;       /* video frame time the shown depth was made from */
+	/* Matte models: the model's input frame for the shown matte, if
+	 * asked for, and where the person is (0..1 of the frame). */
+	gs_texture_t *frame_tex;
+	uint8_t *frame_buf;
+	bool have_frame;
+	bool centre_valid;
+	float cx, cy;
 	volatile long behind_x100; /* how far the shown depth trails the picture, ms */
 	uint64_t timing_logged;
 
@@ -68,16 +80,18 @@ struct pb_depth_input {
 	const void *key;
 	enum pb_depth_model_id model; /* to run: Standard when Stable is missing */
 	enum pb_compute_units units;  /* to run on */
-	bool model_missing;           /* Stable was asked for but is not installed */
+	bool model_missing;           /* Stable or the person model is not installed */
 	float smoothing;
 	enum pb_focus_mode mode;
+	struct pb_lock_params lock;
+	bool want_frame;
 };
 
 struct pb_depth_status {
 	enum pb_depth_state state;
 	enum pb_depth_model_id model;
 	enum pb_compute_units units;
-	bool model_missing;
+	bool model_missing; /* Stable or the person model is not installed */
 	float ms;  /* average model time, 0 until known */
 	float behind_ms; /* how far the shown depth trails the picture */
 	int users; /* depth filters sharing the model on this source */
@@ -91,6 +105,13 @@ void pb_depth_input_free(struct pb_depth_input *in);
 /* From update. Never waits. */
 void pb_depth_input_configure(struct pb_depth_input *in, enum pb_depth_model_id model, enum pb_compute_units units,
 			      float smoothing, enum pb_focus_mode mode);
+
+/* From update, for the person model. Never waits. */
+void pb_depth_input_configure_matte(struct pb_depth_input *in, const struct pb_lock_params *lock, bool want_frame);
+
+/* Render thread. Leaves the worker without waiting (it stops on its own
+ * thread if this was the last user); the next ready() joins again. */
+void pb_depth_input_leave(struct pb_depth_input *in);
 
 /* Render thread. Joins the worker for `key` (the parent source) if needed
  * and returns true once the model is loaded and the depth resources exist. */

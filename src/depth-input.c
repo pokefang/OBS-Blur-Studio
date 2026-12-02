@@ -36,6 +36,11 @@ static void destroy_depth_resources(struct pb_depth_input *in)
 	in->depth_tex = NULL;
 	bfree(in->depth_buf);
 	in->depth_buf = NULL;
+	gs_texture_destroy(in->frame_tex);
+	in->frame_tex = NULL;
+	bfree(in->frame_buf);
+	in->frame_buf = NULL;
+	in->have_frame = false;
 	in->dw = in->dh = 0;
 	in->have_depth = false;
 	in->seq = 0;
@@ -59,16 +64,22 @@ void pb_depth_input_free(struct pb_depth_input *in)
 
 static void set_params(struct pb_depth_input *in, struct pb_depth_share *share)
 {
-	if (share)
-		pb_depth_worker_set_params(pb_depth_share_worker(share), pb_depth_share_consumer(share), in->smoothing,
-					   in->mode);
+	if (!share)
+		return;
+	struct pb_depth_worker *w = pb_depth_share_worker(share);
+	const int id = pb_depth_share_consumer(share);
+	pb_depth_worker_set_params(w, id, in->smoothing, in->mode);
+	pb_depth_worker_set_matte(w, id, &in->lock, in->want_frame);
 }
 
 void pb_depth_input_configure(struct pb_depth_input *in, enum pb_depth_model_id model, enum pb_compute_units units,
 			      float smoothing, enum pb_focus_mode mode)
 {
+	/* Standard missing is reported by its worker failing, as before. */
 	const bool missing = model != PB_MODEL_DA2_SMALL && !pb_depth_model_installed(model);
-	if (missing)
+	/* Missing Stable falls back to Standard. A missing person model has no
+	 * stand-in: its worker fails and the filter passes the picture. */
+	if (missing && model == PB_MODEL_VDA_SMALL)
 		model = PB_MODEL_DA2_SMALL;
 
 	pthread_mutex_lock(&in->mutex);
@@ -77,6 +88,16 @@ void pb_depth_input_configure(struct pb_depth_input *in, enum pb_depth_model_id 
 	in->units = pb_depth_model_units(model, units);
 	in->smoothing = smoothing;
 	in->mode = mode;
+	set_params(in, in->share);
+	set_params(in, in->pending);
+	pthread_mutex_unlock(&in->mutex);
+}
+
+void pb_depth_input_configure_matte(struct pb_depth_input *in, const struct pb_lock_params *lock, bool want_frame)
+{
+	pthread_mutex_lock(&in->mutex);
+	in->lock = *lock;
+	in->want_frame = want_frame;
 	set_params(in, in->share);
 	set_params(in, in->pending);
 	pthread_mutex_unlock(&in->mutex);
@@ -92,12 +113,14 @@ static bool ensure_depth_resources(struct pb_depth_input *in, uint32_t dw, uint3
 		in->stage[i] = gs_stagesurface_create(dw, dh, GS_BGRA);
 	in->depth_tex = gs_texture_create(dw, dh, GS_R16, 1, NULL, GS_DYNAMIC);
 	in->depth_buf = bzalloc((size_t)dw * dh * sizeof(uint16_t));
+	in->frame_tex = gs_texture_create(dw, dh, GS_BGRA, 1, NULL, GS_DYNAMIC);
+	in->frame_buf = bzalloc((size_t)dw * dh * 4);
 	in->dw = dw;
 	in->dh = dh;
 	for (size_t i = 0; i < PB_DEPTH_RING; i++)
 		if (!in->stage[i])
 			return false;
-	return in->depth_tex != NULL;
+	return in->depth_tex != NULL && in->frame_tex != NULL;
 }
 
 bool pb_depth_input_ready(struct pb_depth_input *in, const void *key)
@@ -144,8 +167,10 @@ bool pb_depth_input_ready(struct pb_depth_input *in, const void *key)
 		if (ps == PB_DEPTH_FAILED ||
 		    (ps == PB_DEPTH_READY &&
 		     (!fed || pb_depth_worker_maps(pw, pb_depth_share_consumer(in->pending)) >= 2))) {
-			blog(LOG_INFO, "[depth] Switched to the %s depth model%s",
-			     in->pending_model == PB_MODEL_VDA_SMALL ? "Stable" : "Standard",
+			blog(LOG_INFO, "[depth] Switched to the %s model%s",
+			     in->pending_model == PB_MODEL_VDA_SMALL ? "Stable"
+			     : in->pending_model == PB_MODEL_PERSON ? "person"
+								     : "Standard",
 			     ps == PB_DEPTH_FAILED ? ", which failed to load" : "");
 			old = in->share;
 			in->share = in->pending;
@@ -177,6 +202,22 @@ bool pb_depth_input_ready(struct pb_depth_input *in, const void *key)
 	if (!in->prep_tr)
 		in->prep_tr = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
 	return in->prep_tr && ensure_depth_resources(in, dw, dh);
+}
+
+void pb_depth_input_leave(struct pb_depth_input *in)
+{
+	pthread_mutex_lock(&in->mutex);
+	struct pb_depth_share *old = in->share, *old_pending = in->pending;
+	in->share = NULL;
+	in->pending = NULL;
+	in->key = NULL;
+	in->seq = 0;
+	in->have_depth = false;
+	in->have_frame = false;
+	in->centre_valid = false;
+	pthread_mutex_unlock(&in->mutex);
+	pb_depth_share_release(old, false);
+	pb_depth_share_release(old_pending, false);
 }
 
 /* Scales `frame` to the model input. Sets its own parameters, since libobs
@@ -246,11 +287,18 @@ void pb_depth_input_exchange(struct pb_depth_input *in, gs_texture_t *frame)
 	}
 
 	float focus;
-	if (pb_depth_worker_fetch(worker, id, &in->seq, in->depth_buf, &focus, &in->depth_time)) {
+	struct pb_depth_extra extra = {.frame = in->want_frame ? in->frame_buf : NULL};
+	if (pb_depth_worker_fetch(worker, id, &in->seq, in->depth_buf, &focus, &in->depth_time, &extra)) {
 		gs_texture_set_image(in->depth_tex, (const uint8_t *)in->depth_buf, in->dw * sizeof(uint16_t), false);
 		in->have_depth = true;
 		if (focus >= 0.0f)
 			in->auto_focus = focus;
+		if (extra.got_frame)
+			gs_texture_set_image(in->frame_tex, in->frame_buf, in->dw * 4, false);
+		in->have_frame = extra.got_frame;
+		in->centre_valid = extra.centre_valid;
+		in->cx = extra.cx;
+		in->cy = extra.cy;
 	}
 
 	/* How far the depth on screen trails the picture: readback ring,
@@ -320,8 +368,31 @@ static const char *model_name(enum pb_depth_model_id model)
 	return obs_module_text(model == PB_MODEL_VDA_SMALL ? "DepthBlur.Model.Stable" : "DepthBlur.Model.Standard");
 }
 
+static void person_status_text(char *buf, size_t size, const struct pb_depth_status *st)
+{
+	if (st->model_missing)
+		snprintf(buf, size, "%s", obs_module_text("PersonKey.Status.Missing"));
+	else if (st->state == PB_DEPTH_FAILED)
+		snprintf(buf, size, "%s", obs_module_text("PersonKey.Status.Failed"));
+	else if (st->state == PB_DEPTH_LOADING)
+		snprintf(buf, size, "%s", obs_module_text("PersonKey.Status.Loading"));
+	else if (st->ms > 0.0f)
+		snprintf(buf, size, obs_module_text("PersonKey.Status.Running"), units_name(st->units), st->ms,
+			 st->behind_ms);
+	else
+		snprintf(buf, size, obs_module_text("PersonKey.Status.Ready"), units_name(st->units));
+	if (st->users > 1) {
+		const size_t used = strlen(buf);
+		snprintf(buf + used, size - used, " %s", obs_module_text("PersonKey.Status.Shared"));
+	}
+}
+
 void pb_depth_status_text(char *buf, size_t size, const struct pb_depth_status *st)
 {
+	if (st->model == PB_MODEL_PERSON) {
+		person_status_text(buf, size, st);
+		return;
+	}
 	const char *name = model_name(st->model);
 	if (st->state == PB_DEPTH_FAILED)
 		snprintf(buf, size, "%s", obs_module_text("DepthBlur.Status.Failed"));

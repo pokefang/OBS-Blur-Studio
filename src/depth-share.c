@@ -14,6 +14,8 @@
 #include <util/bmem.h>
 #include <util/threading.h>
 
+#include <sys/sysctl.h>
+
 struct entry {
 	struct entry *next;
 	const void *key;
@@ -36,6 +38,8 @@ static const char *model_file(enum pb_depth_model_id model)
 	switch (model) {
 	case PB_MODEL_VDA_SMALL:
 		return "models/VideoDepthAnythingSmallF16.mlmodelc";
+	case PB_MODEL_PERSON:
+		return "models/RobustVideoMattingMNV3F16.mlmodelc";
 	case PB_MODEL_DA2_SMALL:
 	default:
 		return "models/DepthAnythingV2SmallF16.mlmodelc";
@@ -50,9 +54,24 @@ bool pb_depth_model_installed(enum pb_depth_model_id model)
 	return found;
 }
 
+static bool has_neural_engine(void)
+{
+	int arm = 0;
+	size_t size = sizeof(arm);
+	return sysctlbyname("hw.optional.arm64", &arm, &size, NULL, 0) == 0 && arm;
+}
+
 enum pb_compute_units pb_depth_model_units(enum pb_depth_model_id model, enum pb_compute_units wanted)
 {
-	return model == PB_MODEL_VDA_SMALL ? PB_COMPUTE_GPU : wanted;
+	switch (model) {
+	case PB_MODEL_VDA_SMALL:
+		return PB_COMPUTE_GPU;
+	case PB_MODEL_PERSON:
+		return has_neural_engine() ? PB_COMPUTE_NEURAL_ENGINE : PB_COMPUTE_ALL;
+	case PB_MODEL_DA2_SMALL:
+	default:
+		return wanted;
+	}
 }
 
 struct pb_depth_share *pb_depth_share_acquire(const void *key, enum pb_depth_model_id model,

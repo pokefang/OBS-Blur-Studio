@@ -120,8 +120,10 @@ static void shared_release(struct pb_shared *sh)
 static void shared_view_closed(void *param)
 {
 	struct pb_shared *sh = param;
-	os_atomic_dec_long(&sh->open_views);
-	sh->closed_ns = (long long)os_gettime_ns();
+	/* OBS rebuilds the panel when some settings change (new panel first,
+	 * then the old one goes), so only the last panel closing counts. */
+	if (os_atomic_dec_long(&sh->open_views) == 0)
+		sh->closed_ns = (long long)os_gettime_ns();
 	shared_release(sh);
 }
 
@@ -404,10 +406,15 @@ static float outline_visibility(const struct power_blur *f, obs_source_t *parent
 		return 0.0f;
 
 	/* Only after a real change: an open settings window alone does not
-	 * count as adjusting. */
+	 * count as adjusting. Once touched, it stays while the settings are
+	 * open and goes the moment they close. */
 	long long last = f->changed_ns;
 	if (last <= 0)
 		return 0.0f;
+	if (f->shared->closed_ns >= last)
+		return 0.0f;
+	if (os_atomic_load_long(&f->shared->open_views) > 0)
+		return 1.0f;
 
 	uint64_t now = os_gettime_ns();
 	if (now <= (uint64_t)last)
@@ -486,8 +493,11 @@ static const char *pb_get_name(void *type_data)
 struct window_state {
 	bool window;
 	enum pb_window_shape shape;
-	float values[8];
+	float values[10];
 	bool invert;
+	int target;
+	int type;
+	int64_t layer_id;
 };
 
 static void get_window_state(const struct power_blur *f, struct window_state *ws)
@@ -504,6 +514,12 @@ static void get_window_state(const struct power_blur *f, struct window_state *ws
 	ws->values[6] = f->win.feather_in;
 	ws->values[7] = f->win.feather_out;
 	ws->invert = f->invert;
+	/* Blur settings count as adjusting too. */
+	ws->values[8] = f->amount;
+	ws->values[9] = f->angle;
+	ws->target = (int)f->target;
+	ws->type = (int)f->type;
+	ws->layer_id = f->layer_id;
 }
 
 static void pb_update(void *data, obs_data_t *settings)
@@ -522,8 +538,8 @@ static void pb_update(void *data, obs_data_t *settings)
 	f->invert = obs_data_get_bool(settings, S_INVERT);
 	f->outline = (enum outline_mode)obs_data_get_int(settings, S_OUTLINE);
 
-	/* Show the outline for a moment after any window change, but not for
-	 * the first update, which only loads saved settings. */
+	/* Show the outline after any window or blur change, but not for the
+	 * first update, which only loads saved settings. */
 	get_window_state(f, &after);
 	if (f->updated_once && memcmp(&before, &after, sizeof(before)) != 0)
 		f->changed_ns = (long long)os_gettime_ns();

@@ -66,8 +66,9 @@ struct pb_subject_lock {
 	int32_t *parent;
 	int32_t *area;
 	float *support_sum; /* per region: support it had last frame */
-	float *keep_sum;    /* per region: keep weight it had last frame, */
-	int32_t *keep_hits; /* over this many pixels that had some */
+	float *held;        /* per pixel: keep weight held as part of a region */
+	float *keep_sum;    /* per region: weight it held last frame, */
+	int32_t *keep_hits; /* over this many pixels that held some */
 	float *zone_sum;    /* per region: zone weight */
 	float *region_support;
 	uint8_t *kept;

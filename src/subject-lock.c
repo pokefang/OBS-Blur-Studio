@@ -79,6 +79,7 @@ void pb_lock_init(struct pb_subject_lock *l, uint32_t width, uint32_t height)
 	l->area = alloc((n + 1) * sizeof(int32_t));
 	l->support_sum = alloc((n + 1) * sizeof(float));
 	l->keep_sum = alloc((n + 1) * sizeof(float));
+	l->held = alloc(n * sizeof(float));
 	l->keep_hits = alloc((n + 1) * sizeof(int32_t));
 	l->zone_sum = alloc((n + 1) * sizeof(float));
 	l->region_support = alloc((n + 1) * sizeof(float));
@@ -101,6 +102,7 @@ void pb_lock_free(struct pb_subject_lock *l)
 	free(l->area);
 	free(l->support_sum);
 	free(l->keep_sum);
+	free(l->held);
 	free(l->keep_hits);
 	free(l->zone_sum);
 	free(l->region_support);
@@ -588,8 +590,8 @@ void pb_lock_process(struct pb_subject_lock *l, float *alpha, const struct pb_lo
 		l->zone_sum[lab] += l->zone[i];
 		if (l->primed) {
 			l->support_sum[lab] += l->support[i];
-			if (l->keep[i] > 0.05f) {
-				l->keep_sum[lab] += l->keep[i];
+			if (l->held[i] > 0.05f) {
+				l->keep_sum[lab] += l->held[i];
 				l->keep_hits[lab]++;
 			}
 		}
@@ -648,6 +650,8 @@ void pb_lock_process(struct pb_subject_lock *l, float *alpha, const struct pb_lo
 
 	if (!l->primed) {
 		memcpy(l->keep, l->target, n * sizeof(float));
+		for (size_t i = 0; i < n; i++)
+			l->held[i] = l->labels[i] && l->kept[l->labels[i]] ? l->keep[i] : 0.0f;
 		l->primed = true;
 	} else {
 		/* Matte that is new this frame (the person's edge moving) is kept
@@ -671,10 +675,20 @@ void pb_lock_process(struct pb_subject_lock *l, float *alpha, const struct pb_lo
 				fade_to = l->keep_sum[lab] / (float)l->keep_hits[lab] * (1.0f - out);
 			l->region_support[lab] = fade_to;
 		}
+		/* What each region pixel holds as part of its region, for the
+		 * next frame's fade. The halo a kept region throws around itself
+		 * is not part of any region, so a separate region sitting in it
+		 * fades from what it held, not from the halo. */
 		for (size_t i = 0; i < n; i++) {
 			const int32_t lab = l->labels[i];
-			if (lab && l->region_support[lab] >= 0.0f)
+			float held = 0.0f;
+			if (lab && l->kept[lab]) {
+				held = l->keep[i];
+			} else if (lab && l->region_support[lab] >= 0.0f) {
 				l->keep[i] = fmaxf(l->keep[i], l->region_support[lab]);
+				held = l->region_support[lab];
+			}
+			l->held[i] = held;
 		}
 	}
 	memcpy(l->prev_alpha, alpha, n * sizeof(float));

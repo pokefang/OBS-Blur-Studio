@@ -58,3 +58,9 @@ void pb_person_matte_free(struct pb_person_matte *pm);
 gs_texture_t *pb_person_matte_render(struct pb_person_matte *pm, struct pb_depth_input *person, gs_texture_t *input,
 				     uint32_t w, uint32_t h, float amount, bool snap, const struct pb_window *box,
 				     float dx, float dy);
+
+/* The same from a given small matte and the small frame to fit the guided
+ * filter on (dw x dh), for a held back picture and the matte made from it. */
+gs_texture_t *pb_person_matte_render_from(struct pb_person_matte *pm, gs_texture_t *small, gs_texture_t *guide,
+					  uint32_t dw, uint32_t dh, gs_texture_t *input, uint32_t w, uint32_t h,
+					  float amount, const struct pb_window *box, float dx, float dy);

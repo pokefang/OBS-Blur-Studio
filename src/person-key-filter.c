@@ -33,6 +33,7 @@
 #include <math.h>
 
 #include "depth-input.h"
+#include "frame-delay.h"
 #include "person-matte.h"
 #include "power-window.h"
 
@@ -47,6 +48,9 @@
 #define S_SNAP "edge_snap"
 #define S_CHOKE "choke"
 #define S_SOFTNESS "softness"
+#define S_ALIGN "line_up"
+#define S_ALIGN_FRAMES "line_up_frames"
+#define S_ALIGN_STATUS "line_up_status"
 
 #define T_(s) obs_module_text(s)
 
@@ -74,6 +78,11 @@ struct person_key {
 
 	struct pb_depth_input person;
 	struct pb_person_matte matte;
+	/* Line up video with the cutout: the picture held back. */
+	struct pb_frame_delay delay;
+	bool align;
+	int align_frames; /* 0 automatic */
+	volatile bool delay_reset; /* set by update, done on the render thread */
 
 	/* Settings */
 	enum view_mode view;
@@ -183,6 +192,12 @@ static void pk_update(void *data, obs_data_t *settings)
 	f->snap = obs_data_get_bool(settings, S_SNAP);
 	f->choke = (float)obs_data_get_double(settings, S_CHOKE);
 	f->softness = (float)obs_data_get_double(settings, S_SOFTNESS);
+	const bool align = obs_data_get_bool(settings, S_ALIGN);
+	const int align_frames = (int)obs_data_get_int(settings, S_ALIGN_FRAMES);
+	if (align != f->align || align_frames != f->align_frames)
+		f->delay_reset = true;
+	f->align = align;
+	f->align_frames = align_frames;
 
 	struct pb_window win;
 	pb_window_read(&win, settings);
@@ -200,6 +215,7 @@ static void pk_update(void *data, obs_data_t *settings)
 	const enum pb_compute_units units = pb_depth_model_units(PB_MODEL_PERSON, PB_COMPUTE_NEURAL_ENGINE);
 	pb_depth_input_configure(&f->person, PB_MODEL_PERSON, units, 0.0f, PB_FOCUS_MANUAL);
 	pb_depth_input_configure_matte(&f->person, &f->lock, f->snap);
+	pb_depth_input_keep_history(&f->person, f->align);
 }
 
 static void pk_destroy(void *data)
@@ -214,6 +230,7 @@ static void pk_destroy(void *data)
 	gs_texrender_destroy(f->blur_tr[0]);
 	gs_texrender_destroy(f->blur_tr[1]);
 	pb_person_matte_free(&f->matte);
+	pb_delay_free(&f->delay);
 	gs_effect_destroy(f->effect);
 	obs_leave_graphics();
 
@@ -255,6 +272,7 @@ static void *pk_create(obs_data_t *settings, obs_source_t *context)
 
 	pb_depth_input_init(&f->person, f->effect);
 	pb_person_matte_init(&f->matte, f->effect);
+	pb_delay_init(&f->delay);
 	f->box_ref_wanted = true;
 	pk_update(f, settings);
 	return f;
@@ -329,8 +347,30 @@ static void pk_render(void *data, gs_effect_t *effect)
 	pb_depth_input_exchange(&f->person, input);
 	follow_box(f);
 
-	gs_texture_t *matte = pb_person_matte_render(&f->matte, &f->person, input, w, h, f->edge, f->snap,
-						     f->box ? &f->win : NULL, f->box_dx, f->box_dy);
+	gs_texture_t *matte = NULL;
+	if (f->align) {
+		/* Show the frame the matte was made from: the picture is held
+		 * back, and the matte and the small frame its edge is fit on
+		 * are both that frame's own. */
+		if (f->delay_reset) {
+			f->delay_reset = false;
+			pb_delay_reset(&f->delay, f->align_frames);
+		}
+		const uint64_t t = obs_get_video_frame_time();
+		uint64_t shown = t;
+		gs_texture_t *held = pb_delay_push(&f->delay, input, w, h, format, t, &shown);
+		if (held)
+			input = held;
+		const struct pb_depth_past *p = pb_depth_input_past(&f->person, shown);
+		pb_delay_observe(&f->delay, t, f->person.have_depth ? f->person.depth_time : 0, shown, p ? p->time : 0);
+		if (p && p->has_frame)
+			matte = pb_person_matte_render_from(&f->matte, p->depth, p->frame, f->person.dw, f->person.dh,
+							    input, w, h, f->edge, f->box ? &f->win : NULL, f->box_dx,
+							    f->box_dy);
+	} else {
+		matte = pb_person_matte_render(&f->matte, &f->person, input, w, h, f->edge, f->snap,
+					       f->box ? &f->win : NULL, f->box_dx, f->box_dy);
+	}
 	float radius = 0.0f;
 	if (matte && (f->choke != 0.0f || f->softness > 0.0f)) {
 		/* The box ramp must be wide enough to move the edge by the choke
@@ -389,6 +429,9 @@ static bool refresh_visibility(obs_properties_t *props, obs_property_t *p, obs_d
 {
 	UNUSED_PARAMETER(p);
 	obs_property_set_visible(obs_properties_get(props, S_ROOM), obs_data_get_bool(settings, S_ZONE));
+	pb_delay_refresh(props, settings, S_ALIGN, S_ALIGN_FRAMES, S_ALIGN_STATUS);
+	/* Faster edges has no use while the picture is lined up. */
+	obs_property_set_visible(obs_properties_get(props, S_SNAP), !obs_data_get_bool(settings, S_ALIGN));
 	pb_window_refresh(props, settings);
 	return true;
 }
@@ -447,6 +490,9 @@ static obs_properties_t *pk_properties(void *data)
 	p = obs_properties_add_bool(props, S_SNAP, T_("PersonKey.Snap"));
 	obs_property_set_long_description(p, T_("PersonKey.Snap.Description"));
 
+	pb_delay_add_properties(props, f ? &f->delay : NULL, S_ALIGN, S_ALIGN_FRAMES, S_ALIGN_STATUS,
+				refresh_visibility);
+
 	return props;
 }
 
@@ -471,6 +517,8 @@ static void pk_defaults(obs_data_t *settings)
 	obs_data_set_default_double(settings, S_CHOKE, 0.0);
 	obs_data_set_default_double(settings, S_EDGE, 100.0);
 	obs_data_set_default_bool(settings, S_SNAP, false);
+	obs_data_set_default_bool(settings, S_ALIGN, false);
+	obs_data_set_default_int(settings, S_ALIGN_FRAMES, 0);
 }
 
 struct obs_source_info person_key_filter = {

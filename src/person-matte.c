@@ -118,14 +118,22 @@ gs_texture_t *pb_person_matte_render(struct pb_person_matte *pm, struct pb_depth
 {
 	if (!person->have_depth || !person->depth_tex)
 		return NULL;
-	const uint32_t dw = person->dw, dh = person->dh;
 	gs_texture_t *guide = snap && person->have_frame ? person->frame_tex : pb_depth_input_guide(person);
 	if (!guide)
 		guide = person->frame_tex;
+	return pb_person_matte_render_from(pm, person->depth_tex, guide, person->dw, person->dh, input, w, h, amount,
+					   box, dx, dy);
+}
 
+gs_texture_t *pb_person_matte_render_from(struct pb_person_matte *pm, gs_texture_t *small, gs_texture_t *guide,
+					  uint32_t dw, uint32_t dh, gs_texture_t *input, uint32_t w, uint32_t h,
+					  float amount, const struct pb_window *box, float dx, float dy)
+{
+	if (!small || !guide)
+		return NULL;
 	struct gf_pass gp = {
 		.image = input,
-		.person = person->depth_tex,
+		.person = small,
 		.guide = guide,
 		.amount = amount,
 		.box = box,

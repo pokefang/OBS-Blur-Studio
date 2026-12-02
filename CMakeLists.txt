@@ -17,12 +17,14 @@ add_library(${PROJECT_NAME} MODULE
 target_compile_definitions(${PROJECT_NAME} PRIVATE PLUGIN_VERSION="${PROJECT_VERSION}")
 
 # ---------------------------------------------------------------------------
-# Depth Blur and Depth Key (macOS): depth models through Core ML.
+# Depth Blur, Depth Key and Person Key (macOS): models through Core ML.
 #
 # The models are not in git. tools/fetch-depth-model.sh downloads Standard
 # (Depth Anything V2 Small) into models/, tools/fetch-stable-model.sh
-# converts Stable (Video Depth Anything Small) into models/, and the build
-# compiles each one present to .mlmodelc inside the bundle.
+# converts Stable (Video Depth Anything Small) and
+# tools/fetch-person-model.sh converts the person model (RobustVideoMatting)
+# into models/, and the build compiles each one present to .mlmodelc inside
+# the bundle.
 # ---------------------------------------------------------------------------
 
 if(APPLE)
@@ -81,6 +83,11 @@ if(APPLE)
   bundle_depth_model(VideoDepthAnythingSmallF16 STATUS
     "Stable depth model not found in models/. Run tools/fetch-stable-model.sh to build it, or the "
     "Stable choice is greyed out.")
+  # Person: RobustVideoMatting MobileNetV3 (GPL-3.0), optional. Without it
+  # Person Key passes the picture through and says why.
+  bundle_depth_model(RobustVideoMattingMNV3F16 STATUS
+    "Person model not found in models/. Run tools/fetch-person-model.sh to build it, or Person Key "
+    "passes the picture through.")
 endif()
 
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")

@@ -2,7 +2,11 @@
 #   python export_rvm.py rvm_repo_dir rvm_mobilenetv3.pth W H ratio out.mlpackage
 # ratio < 1: full size in, RVM's own deep guided filter, full size alpha out.
 # ratio = 1: W x H in and out, no refiner (for a low res model whose alpha we
-# refine ourselves). Outputs only pha (0..255 grayscale) and the four states.
+# refine ourselves; what Person Key uses, at 512x288). Outputs only pha
+# (0..255 grayscale) and the four recurrent states.
+#
+# RVM is GPL-3.0. Its own export script stamps "Apache License 2.0" into the
+# model metadata, which is wrong, so this one writes GPL-3.0.
 import sys
 sys.path.insert(0, sys.argv[1])
 import torch, coremltools as ct, torch.hub
@@ -16,7 +20,7 @@ class Wrap(MattingNetwork):
         return pha.mul(255), r1, r2, r3, r4
 
 m = Wrap("mobilenetv3", "deep_guided_filter").eval()
-m.load_state_dict(torch.load(ckpt, map_location="cpu"), strict=False)
+m.load_state_dict(torch.load(ckpt, map_location="cpu", weights_only=True), strict=False)
 src = torch.zeros(1, 3, H, W)
 with torch.no_grad():
     _, r1, r2, r3, r4 = m(src, None, None, None, None)
@@ -30,5 +34,10 @@ mlm = ct.convert(
             [ct.TensorType(name=f"r{i}o") for i in range(1, 5)],
     convert_to="mlprogram", compute_precision=ct.precision.FLOAT16,
     minimum_deployment_target=ct.target.macOS13)
+mlm.author = "Shanchuan Lin et al. (RobustVideoMatting), converted locally"
+mlm.license = "GPL-3.0"
+mlm.short_description = ("RobustVideoMatting MobileNetV3, %dx%d, no refiner. Recurrent: feed r1o..r4o back as "
+                         "r1i..r4i on the next frame; zeros start a new sequence." % (W, H))
+mlm.version = "1.0.0"
 mlm.save(out)
 print("saved", out, [tuple(r.shape) for r in (r1, r2, r3, r4)])

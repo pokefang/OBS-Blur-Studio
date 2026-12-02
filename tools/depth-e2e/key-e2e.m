@@ -25,7 +25,6 @@
 
 #include "e2e-common.h"
 
-#include <obs-properties.h>
 
 static obs_source_t *make_image(const char *name, const char *file)
 {
@@ -44,14 +43,6 @@ static obs_source_t *add_filter(obs_source_t *src, const char *id, const char *n
 	if (f)
 		obs_source_filter_add(src, f);
 	return f;
-}
-
-static void print_status(const char *label, obs_source_t *filter)
-{
-	obs_properties_t *props = obs_source_properties(filter);
-	obs_property_t *p = obs_properties_get(props, "status");
-	printf("  %s status: %s\n", label, p ? obs_property_description(p) : "(none)");
-	obs_properties_destroy(props);
 }
 
 static void set_and_save(struct frame *fr, obs_source_t *src, obs_source_t *filter, obs_data_t *fs, const char *out,

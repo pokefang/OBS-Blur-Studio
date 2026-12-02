@@ -11,8 +11,12 @@
 
 #include <obs.h>
 #include <obs-module.h>
+#include <obs-properties.h>
 #include <util/platform.h>
 #include <util/threading.h>
+#include <util/base.h>
+
+#include <stdarg.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -383,4 +387,55 @@ static inline void apply_model(obs_data_t *settings)
 	const char *m = getenv("E2E_MODEL");
 	if (m && strcmp(m, "stable") == 0)
 		obs_data_set_int(settings, "depth_model", 1);
+}
+
+/* The plugin's log lines, stamped with the run and frame being played, so
+ * a model load or handover can be placed in the sequence. */
+static const char *log_run __attribute__((unused)) = "setup";
+static volatile long log_frame __attribute__((unused)) = -1;
+static uint64_t log_t0 __attribute__((unused));
+
+static inline void log_handler(int lvl, const char *msg, va_list args, void *param)
+{
+	UNUSED_PARAMETER(param);
+	char line[1024];
+	vsnprintf(line, sizeof(line), msg, args);
+	/* Warnings and errors, and the plugin's depth lines (debug ones too). */
+	if (lvl > LOG_WARNING && strncmp(line, "[depth", 6) != 0)
+		return;
+	printf("  [%7.2f s, %s frame %3ld] %s\n", (double)(os_gettime_ns() - log_t0) / 1e9, log_run,
+	       os_atomic_load_long(&log_frame), line);
+	fflush(stdout);
+}
+
+static inline void print_status(const char *label, obs_source_t *filter)
+{
+	obs_properties_t *props = obs_source_properties(filter);
+	obs_property_t *p = obs_properties_get(props, "status");
+	printf("  %s status: %s\n", label, p ? obs_property_description(p) : "(none)");
+	obs_properties_destroy(props);
+}
+
+/* Renders until the status line reports a time per depth map, so the
+ * model `want` has loaded and run. A first Neural Engine compile on a busy Mac can
+ * take minutes. Returns the seconds it took, or -1 after `limit` seconds. */
+static inline double wait_running(struct frame *fr, obs_source_t *src, obs_source_t *filter, const char *want,
+			   double limit)
+{
+	const uint64_t t0 = os_gettime_ns();
+	/* A model change takes effect on the next render. */
+	render_for(fr, src, 0.05);
+	for (;;) {
+		obs_properties_t *props = obs_source_properties(filter);
+		obs_property_t *p = obs_properties_get(props, "status");
+		const char *text = p ? obs_property_description(p) : "";
+		const bool running = strstr(text, "per depth map") != NULL && strstr(text, want) == text;
+		obs_properties_destroy(props);
+		const double s = (double)(os_gettime_ns() - t0) / 1e9;
+		if (running)
+			return s;
+		if (s > limit)
+			return -1.0;
+		render_for(fr, src, 0.25);
+	}
 }

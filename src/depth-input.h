@@ -13,12 +13,15 @@
  *   - joins the depth worker for the filter's source and model
  *     (depth-share.c); on a change of model or compute units it keeps
  *     the old worker until the new one has loaded and made two depth
- *     maps, so the depth never stands still or jumps back, then hands over and lets
- *     the old one stop on its own thread,
+ *     maps, so the depth never stands still or jumps back, then hands
+ *     over and lets the old one stop on its own thread,
  *   - scales each frame to the model input (the effect's Prep technique),
- *     copies it into a ring of staging surfaces and hands the one staged
- *     PB_DEPTH_RING frames ago to the worker, so mapping never waits for
- *     the GPU,
+ *     copies it into a staging surface and hands the one staged on the
+ *     previous frame to the worker, so mapping does not wait for the GPU
+ *     to finish this frame's copy. PB_DEPTH_RING is how many frames back
+ *     that is; each adds a frame of lag. One measured about 70 ms less
+ *     than three, with no render stalls even with a second GPU model
+ *     running (tools/depth-e2e/lag-e2e.m, model-e2e.m),
  *   - uploads the newest finished depth map as a 16 bit texture.
  */
 
@@ -29,7 +32,7 @@
 
 #include "depth-share.h"
 
-#define PB_DEPTH_RING 3
+#define PB_DEPTH_RING 1
 
 struct pb_depth_input {
 	gs_effect_t *effect; /* has a Prep technique, `image` and `texel` */

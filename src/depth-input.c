@@ -215,6 +215,11 @@ void pb_depth_input_leave(struct pb_depth_input *in)
 	in->have_depth = false;
 	in->have_frame = false;
 	in->centre_valid = false;
+	/* A frame staged before leaving is long stale when the next worker
+	 * starts: drop it, so the new model's first frame is a fresh one. */
+	for (size_t i = 0; i < PB_DEPTH_RING; i++)
+		in->staged[i] = false;
+	in->stage_next = 0;
 	pthread_mutex_unlock(&in->mutex);
 	pb_depth_share_release(old, false);
 	pb_depth_share_release(old_pending, false);

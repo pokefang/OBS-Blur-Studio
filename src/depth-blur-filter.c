@@ -37,6 +37,7 @@
 #include <util/threading.h>
 
 #include "depth-input.h"
+#include "frame-delay.h"
 #include "person-matte.h"
 
 #define S_STATUS "status"
@@ -49,6 +50,9 @@
 #define S_SMOOTHING "smoothing"
 #define S_PERSON "person_sharp"
 #define S_PERSON_STATUS "person_status"
+#define S_ALIGN "line_up"
+#define S_ALIGN_FRAMES "line_up_frames"
+#define S_ALIGN_STATUS "line_up_status"
 
 #define T_(s) obs_module_text(s)
 
@@ -94,6 +98,14 @@ struct depth_blur {
 	struct pb_person_matte matte;
 	bool person_joined;
 	gs_texture_t *person_now; /* this frame's full resolution person matte */
+	/* Line up video with the person: the picture held back, and the depth
+	 * and its guide frame that go with it this frame. */
+	struct pb_frame_delay delay;
+	bool align;
+	int align_frames;
+	volatile bool delay_reset;
+	gs_texture_t *depth_now;
+	gs_texture_t *guide_now;
 
 	/* Settings */
 	enum view_mode view;
@@ -132,11 +144,12 @@ static void set_params(struct depth_blur *f, const struct pass_params *pp)
 		range = 0.5f * (f->depth.auto_focus + f->range);
 		focus = range;
 	}
-	gs_texture_t *guide = pb_depth_input_guide(&f->depth);
+	gs_texture_t *guide = f->guide_now ? f->guide_now : pb_depth_input_guide(&f->depth);
+	gs_texture_t *depth = f->depth_now ? f->depth_now : f->depth.depth_tex;
 
 	gs_effect_set_texture_srgb(f->p_image, pp->image);
 	gs_effect_set_texture_srgb(f->p_blurred, pp->blurred ? pp->blurred : pp->image);
-	gs_effect_set_texture(f->p_depth_tex, f->depth.depth_tex);
+	gs_effect_set_texture(f->p_depth_tex, depth);
 	gs_effect_set_texture_srgb(f->p_guide_tex, guide ? guide : pp->image);
 	gs_effect_set_texture(f->p_coc_tex, pp->coc ? pp->coc : pp->image);
 	gs_effect_set_vec2(f->p_texel, &pp->texel);
@@ -247,6 +260,17 @@ static void db_update(void *data, obs_data_t *settings)
 				 pb_depth_model_units(PB_MODEL_PERSON, PB_COMPUTE_NEURAL_ENGINE), 0.0f,
 				 PB_FOCUS_MANUAL);
 	pb_depth_input_configure_matte(&f->person, &lock, false);
+
+	/* Lining up only applies with the person outline: it holds the
+	 * picture back to the person matte. */
+	const bool align = f->person_sharp && obs_data_get_bool(settings, S_ALIGN);
+	const int align_frames = (int)obs_data_get_int(settings, S_ALIGN_FRAMES);
+	if (align != f->align || align_frames != f->align_frames)
+		f->delay_reset = true;
+	f->align = align;
+	f->align_frames = align_frames;
+	pb_depth_input_keep_history(&f->person, align);
+	pb_depth_input_keep_history(&f->depth, align);
 }
 
 static void db_destroy(void *data)
@@ -261,6 +285,7 @@ static void db_destroy(void *data)
 	obs_enter_graphics();
 	destroy_texrenders(f);
 	pb_person_matte_free(&f->matte);
+	pb_delay_free(&f->delay);
 	gs_effect_destroy(f->effect);
 	obs_leave_graphics();
 
@@ -310,6 +335,7 @@ static void *db_create(obs_data_t *settings, obs_source_t *context)
 	pb_depth_input_init(&f->depth, f->effect);
 	pb_depth_input_init(&f->person, f->effect);
 	pb_person_matte_init(&f->matte, f->effect);
+	pb_delay_init(&f->delay);
 	db_update(f, settings);
 	return f;
 }
@@ -352,12 +378,41 @@ static void db_render(void *data, gs_effect_t *effect)
 	/* The person matte, once the person model runs. Turning the option
 	 * off lets the person model go (on its own thread, never waiting). */
 	f->person_now = NULL;
+	f->depth_now = NULL;
+	f->guide_now = NULL;
 	if (f->person_sharp) {
 		f->person_joined = true;
 		if (pb_depth_input_ready(&f->person, parent)) {
 			pb_depth_input_exchange(&f->person, sharp);
-			f->person_now = pb_person_matte_render(&f->matte, &f->person, sharp, w, h, 1.0f, false, NULL,
-							       0.0f, 0.0f);
+			if (f->align) {
+				/* Show the frame the person matte was made from,
+				 * with that matte and the newest depth made no
+				 * later, each refined on its own small frame. */
+				if (f->delay_reset) {
+					f->delay_reset = false;
+					pb_delay_reset(&f->delay, f->align_frames);
+				}
+				const uint64_t t = obs_get_video_frame_time();
+				uint64_t shown = t;
+				gs_texture_t *held = pb_delay_push(&f->delay, sharp, w, h, format, t, &shown);
+				if (held)
+					sharp = held;
+				const struct pb_depth_past *pp = pb_depth_input_past(&f->person, shown);
+				pb_delay_observe(&f->delay, t, f->person.have_depth ? f->person.depth_time : 0, shown,
+						 pp ? pp->time : 0);
+				if (pp && pp->has_frame)
+					f->person_now = pb_person_matte_render_from(&f->matte, pp->depth, pp->frame,
+										    f->person.dw, f->person.dh, sharp,
+										    w, h, 1.0f, NULL, 0.0f, 0.0f);
+				const struct pb_depth_past *dp = pb_depth_input_past(&f->depth, shown);
+				if (dp && dp->has_frame) {
+					f->depth_now = dp->depth;
+					f->guide_now = dp->frame;
+				}
+			} else {
+				f->person_now = pb_person_matte_render(&f->matte, &f->person, sharp, w, h, 1.0f, false,
+								       NULL, 0.0f, 0.0f);
+			}
 		}
 	} else if (f->person_joined) {
 		pb_depth_input_leave(&f->person);
@@ -441,7 +496,14 @@ static bool refresh_visibility(obs_properties_t *props, obs_property_t *p, obs_d
 	UNUSED_PARAMETER(p);
 	obs_property_set_visible(obs_properties_get(props, S_FOCUS),
 				 obs_data_get_int(settings, S_FOCUS_MODE) == PB_FOCUS_MANUAL);
-	obs_property_set_visible(obs_properties_get(props, S_PERSON_STATUS), obs_data_get_bool(settings, S_PERSON));
+	const bool person = obs_data_get_bool(settings, S_PERSON);
+	obs_property_set_visible(obs_properties_get(props, S_PERSON_STATUS), person);
+	pb_delay_refresh(props, settings, S_ALIGN, S_ALIGN_FRAMES, S_ALIGN_STATUS);
+	if (!person) {
+		obs_property_set_visible(obs_properties_get(props, S_ALIGN), false);
+		obs_property_set_visible(obs_properties_get(props, S_ALIGN_FRAMES), false);
+		obs_property_set_visible(obs_properties_get(props, S_ALIGN_STATUS), false);
+	}
 	return true;
 }
 
@@ -493,6 +555,8 @@ static obs_properties_t *db_properties(void *data)
 	p = obs_properties_add_bool(props, S_PERSON, T_("DepthBlur.Person"));
 	obs_property_set_long_description(p, T_("DepthBlur.Person.Description"));
 	obs_property_set_modified_callback(p, refresh_visibility);
+	pb_delay_add_properties(props, f ? &f->delay : NULL, S_ALIGN, S_ALIGN_FRAMES, S_ALIGN_STATUS,
+				refresh_visibility);
 	struct pb_depth_status pst = {.state = PB_DEPTH_LOADING, .model = PB_MODEL_PERSON};
 	if (f)
 		pst = pb_depth_input_status(&f->person);
@@ -513,6 +577,8 @@ static void db_defaults(obs_data_t *settings)
 	obs_data_set_default_double(settings, S_MAX_BLUR, 16.0);
 	obs_data_set_default_double(settings, S_SMOOTHING, 60.0);
 	obs_data_set_default_bool(settings, S_PERSON, false);
+	obs_data_set_default_bool(settings, S_ALIGN, false);
+	obs_data_set_default_int(settings, S_ALIGN_FRAMES, 0);
 	pb_depth_model_defaults(settings);
 }
 

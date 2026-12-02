@@ -22,6 +22,12 @@
  *      gathered with that radius (Gather).
  *   4. The output mixes sharp and blurred by the radius worked out again at
  *      full resolution, with the depth upsampled edge aware (Composite).
+ *
+ * With "Keep the person sharp" the person model (as in the Person Key) runs
+ * too, and its matte, refined to full resolution, sets the blur radius to 0
+ * on the person in steps 3 and 4. Depth then only shapes the background
+ * blur, and the person's outline follows the matte, which trails the
+ * picture less and does not bleed into what is right behind them.
  */
 
 #include <obs-module.h>
@@ -31,6 +37,7 @@
 #include <util/threading.h>
 
 #include "depth-input.h"
+#include "person-matte.h"
 
 #define S_STATUS "status"
 #define S_VIEW "view"
@@ -40,6 +47,8 @@
 #define S_FALLOFF "falloff"
 #define S_MAX_BLUR "max_blur"
 #define S_SMOOTHING "smoothing"
+#define S_PERSON "person_sharp"
+#define S_PERSON_STATUS "person_status"
 
 #define T_(s) obs_module_text(s)
 
@@ -70,6 +79,8 @@ struct depth_blur {
 	gs_eparam_t *p_falloff;
 	gs_eparam_t *p_max_coc;
 	gs_eparam_t *p_view_mode;
+	gs_eparam_t *p_person_matte;
+	gs_eparam_t *p_use_person;
 
 	enum gs_color_format format;
 	gs_texrender_t *source_tr;
@@ -78,6 +89,11 @@ struct depth_blur {
 	gs_texrender_t *gather_tr;
 
 	struct pb_depth_input depth;
+	/* The person model, for "Keep the person sharp". */
+	struct pb_depth_input person;
+	struct pb_person_matte matte;
+	bool person_joined;
+	gs_texture_t *person_now; /* this frame's full resolution person matte */
 
 	/* Settings */
 	enum view_mode view;
@@ -87,6 +103,7 @@ struct depth_blur {
 	float falloff;
 	float max_blur;
 	float smoothing;
+	bool person_sharp;
 };
 
 /* Everything a pass reads. libobs clears every effect parameter when a
@@ -129,6 +146,10 @@ static void set_params(struct depth_blur *f, const struct pass_params *pp)
 	gs_effect_set_float(f->p_falloff, f->falloff);
 	gs_effect_set_float(f->p_max_coc, pp->max_coc);
 	gs_effect_set_int(f->p_view_mode, (int)f->view);
+	/* Never the image as a stand in: a texture bound twice is sampled with
+	 * one sRGB setting, so the image would lose its decode. */
+	gs_effect_set_texture(f->p_person_matte, f->person_now ? f->person_now : f->depth.depth_tex);
+	gs_effect_set_int(f->p_use_person, f->person_now ? 1 : 0);
 }
 
 /* One full screen pass of `tech` into `tr`. Blending must be off. */
@@ -218,6 +239,14 @@ static void db_update(void *data, obs_data_t *settings)
 	const enum pb_depth_model_id model = (enum pb_depth_model_id)obs_data_get_int(settings, PB_S_MODEL);
 	const enum pb_compute_units units = (enum pb_compute_units)obs_data_get_int(settings, PB_S_COMPUTE);
 	pb_depth_input_configure(&f->depth, model, units, f->smoothing, f->focus_mode);
+
+	/* The person model with the Person Key's default subject lock. */
+	f->person_sharp = obs_data_get_bool(settings, S_PERSON);
+	const struct pb_lock_params lock = {.lock = true, .zone = true, .margin = 1.0f};
+	pb_depth_input_configure(&f->person, PB_MODEL_PERSON,
+				 pb_depth_model_units(PB_MODEL_PERSON, PB_COMPUTE_NEURAL_ENGINE), 0.0f,
+				 PB_FOCUS_MANUAL);
+	pb_depth_input_configure_matte(&f->person, &lock, false);
 }
 
 static void db_destroy(void *data)
@@ -226,9 +255,12 @@ static void db_destroy(void *data)
 
 	if (f->depth.effect)
 		pb_depth_input_free(&f->depth);
+	if (f->person.effect)
+		pb_depth_input_free(&f->person);
 
 	obs_enter_graphics();
 	destroy_texrenders(f);
+	pb_person_matte_free(&f->matte);
 	gs_effect_destroy(f->effect);
 	obs_leave_graphics();
 
@@ -271,9 +303,13 @@ static void *db_create(obs_data_t *settings, obs_source_t *context)
 	GET_PARAM(p_falloff, "falloff");
 	GET_PARAM(p_max_coc, "max_coc");
 	GET_PARAM(p_view_mode, "view_mode");
+	GET_PARAM(p_person_matte, "person_matte");
+	GET_PARAM(p_use_person, "use_person");
 #undef GET_PARAM
 
 	pb_depth_input_init(&f->depth, f->effect);
+	pb_depth_input_init(&f->person, f->effect);
+	pb_person_matte_init(&f->matte, f->effect);
 	db_update(f, settings);
 	return f;
 }
@@ -312,6 +348,21 @@ static void db_render(void *data, gs_effect_t *effect)
 	gs_enable_blending(false);
 
 	pb_depth_input_exchange(&f->depth, sharp);
+
+	/* The person matte, once the person model runs. Turning the option
+	 * off lets the person model go (on its own thread, never waiting). */
+	f->person_now = NULL;
+	if (f->person_sharp) {
+		f->person_joined = true;
+		if (pb_depth_input_ready(&f->person, parent)) {
+			pb_depth_input_exchange(&f->person, sharp);
+			f->person_now = pb_person_matte_render(&f->matte, &f->person, sharp, w, h, 1.0f, false, NULL,
+							       0.0f, 0.0f);
+		}
+	} else if (f->person_joined) {
+		pb_depth_input_leave(&f->person);
+		f->person_joined = false;
+	}
 
 	gs_texture_t *soft = NULL;
 	if (f->depth.have_depth && f->view == VIEW_RESULT && f->max_blur >= 0.5f) {
@@ -390,6 +441,7 @@ static bool refresh_visibility(obs_properties_t *props, obs_property_t *p, obs_d
 	UNUSED_PARAMETER(p);
 	obs_property_set_visible(obs_properties_get(props, S_FOCUS),
 				 obs_data_get_int(settings, S_FOCUS_MODE) == PB_FOCUS_MANUAL);
+	obs_property_set_visible(obs_properties_get(props, S_PERSON_STATUS), obs_data_get_bool(settings, S_PERSON));
 	return true;
 }
 
@@ -400,7 +452,7 @@ static obs_properties_t *db_properties(void *data)
 	obs_property_t *p;
 
 	/* Model status, as of when the settings opened. */
-	char status[256];
+	char status[384];
 	struct pb_depth_status st = {.state = PB_DEPTH_LOADING};
 	if (f)
 		st = pb_depth_input_status(&f->depth);
@@ -438,6 +490,16 @@ static obs_properties_t *db_properties(void *data)
 
 	pb_depth_add_model_properties(props, T_("DepthBlur.Compute.Description"));
 
+	p = obs_properties_add_bool(props, S_PERSON, T_("DepthBlur.Person"));
+	obs_property_set_long_description(p, T_("DepthBlur.Person.Description"));
+	obs_property_set_modified_callback(p, refresh_visibility);
+	struct pb_depth_status pst = {.state = PB_DEPTH_LOADING, .model = PB_MODEL_PERSON};
+	if (f)
+		pst = pb_depth_input_status(&f->person);
+	pb_depth_status_text(status, sizeof(status), &pst);
+	p = obs_properties_add_text(props, S_PERSON_STATUS, status, OBS_TEXT_INFO);
+	obs_property_text_set_info_type(p, pst.model_missing ? OBS_TEXT_INFO_ERROR : OBS_TEXT_INFO_NORMAL);
+
 	return props;
 }
 
@@ -450,6 +512,7 @@ static void db_defaults(obs_data_t *settings)
 	obs_data_set_default_double(settings, S_FALLOFF, 25.0);
 	obs_data_set_default_double(settings, S_MAX_BLUR, 16.0);
 	obs_data_set_default_double(settings, S_SMOOTHING, 60.0);
+	obs_data_set_default_bool(settings, S_PERSON, false);
 	pb_depth_model_defaults(settings);
 }
 

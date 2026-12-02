@@ -1,6 +1,7 @@
 // Depth shaders for OBS Studio: Depth Blur (fake depth of field) and Depth
 // Key (keeps what is nearer than a cutoff), from one depth map, and the
-// Person Key (a person matte refined with a colour guided filter).
+// Person Key (a person matte refined with a colour guided filter), which
+// Depth Blur can also use to keep the person sharp.
 //
 // Colour passes read and write premultiplied alpha in linear light, like
 // power-blur.effect. The CoC and Matte passes write data (blur radius,
@@ -75,6 +76,9 @@ uniform float gf_eps;
 uniform float gf_amount;
 // 1 multiplies the matte by the safety box.
 uniform int box_on;
+// Depth Blur: the full resolution person matte, and 1 to use it.
+uniform texture2d person_matte;
+uniform int use_person;
 
 // Power window shape for the safety box.
 #include "power-window.inc"
@@ -174,13 +178,22 @@ float coc_for(float d)
 	return max_coc * lin / sqrt(1.0 + lin * lin);
 }
 
+// The person stays sharp where the person matte is (Depth Blur's "Keep the
+// person sharp"): the blur radius fades to 0 under it.
+float person_keep(float2 uv)
+{
+	if (use_person == 0)
+		return 1.0;
+	return 1.0 - saturate(person_matte.Sample(linearClamp, uv).r);
+}
+
 // Writes blur radius and depth at the gather resolution.
 float4 PSCoc(VertData v_in) : TARGET
 {
 	float4 c = image.Sample(linearClamp, v_in.uv);
 	float3 guide = c.a > 0.0001 ? c.rgb / c.a : c.rgb;
 	float d = refined_depth(v_in.uv, guide, 60.0);
-	return float4(coc_for(d), d, 0.0, 1.0);
+	return float4(coc_for(d) * person_keep(v_in.uv), d, 0.0, 1.0);
 }
 
 // ---------------------------------------------------------------------------
@@ -227,7 +240,7 @@ float4 PSComposite(VertData v_in) : TARGET
 	float4 sharp = image.Sample(linearClamp, v_in.uv);
 	float3 guide = sharp.a > 0.0001 ? sharp.rgb / sharp.a : sharp.rgb;
 	float d = refined_depth(v_in.uv, guide, 60.0);
-	float coc = coc_for(d);
+	float coc = coc_for(d) * person_keep(v_in.uv);
 
 	if (view_mode == 0) {
 		float4 soft = blurred.Sample(linearClamp, v_in.uv);

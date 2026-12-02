@@ -41,6 +41,12 @@ static void destroy_depth_resources(struct pb_depth_input *in)
 	bfree(in->frame_buf);
 	in->frame_buf = NULL;
 	in->have_frame = false;
+	for (size_t i = 0; i < PB_DEPTH_HISTORY; i++) {
+		gs_texture_destroy(in->past[i].depth);
+		gs_texture_destroy(in->past[i].frame);
+		memset(&in->past[i], 0, sizeof(in->past[i]));
+	}
+	in->past_next = 0;
 	in->dw = in->dh = 0;
 	in->have_depth = false;
 	in->seq = 0;
@@ -69,7 +75,35 @@ static void set_params(struct pb_depth_input *in, struct pb_depth_share *share)
 	struct pb_depth_worker *w = pb_depth_share_worker(share);
 	const int id = pb_depth_share_consumer(share);
 	pb_depth_worker_set_params(w, id, in->smoothing, in->mode);
-	pb_depth_worker_set_matte(w, id, &in->lock, in->want_frame);
+	pb_depth_worker_set_matte(w, id, &in->lock, in->want_frame || in->history);
+}
+
+/* Forgets past results: they belong to another source or have gone stale. */
+static void clear_past(struct pb_depth_input *in)
+{
+	for (size_t i = 0; i < PB_DEPTH_HISTORY; i++)
+		in->past[i].time = 0;
+}
+
+void pb_depth_input_keep_history(struct pb_depth_input *in, bool keep)
+{
+	pthread_mutex_lock(&in->mutex);
+	in->history = keep;
+	set_params(in, in->share);
+	set_params(in, in->pending);
+	pthread_mutex_unlock(&in->mutex);
+}
+
+const struct pb_depth_past *pb_depth_input_past(struct pb_depth_input *in, uint64_t time)
+{
+	const struct pb_depth_past *best = NULL;
+	const uint64_t slack = 16000000ULL; /* half a frame at 30 fps */
+	for (size_t i = 0; i < PB_DEPTH_HISTORY; i++) {
+		const struct pb_depth_past *p = &in->past[i];
+		if (p->time && p->time <= time + slack && (!best || p->time > best->time))
+			best = p;
+	}
+	return best;
 }
 
 void pb_depth_input_configure(struct pb_depth_input *in, enum pb_depth_model_id model, enum pb_compute_units units,
@@ -141,6 +175,7 @@ bool pb_depth_input_ready(struct pb_depth_input *in, const void *key)
 		/* A new consumer counts its depth maps from zero again. */
 		in->seq = 0;
 		in->have_depth = false;
+		clear_past(in);
 	} else if (in->share_model != in->model || in->share_units != in->units) {
 		/* New model or compute units: load the new worker beside the
 		 * old one, which keeps the depth coming meanwhile. */
@@ -215,6 +250,7 @@ void pb_depth_input_leave(struct pb_depth_input *in)
 	in->have_depth = false;
 	in->have_frame = false;
 	in->centre_valid = false;
+	clear_past(in);
 	/* A frame staged before leaving is long stale when the next worker
 	 * starts: drop it, so the new model's first frame is a fresh one. */
 	for (size_t i = 0; i < PB_DEPTH_RING; i++)
@@ -292,7 +328,7 @@ void pb_depth_input_exchange(struct pb_depth_input *in, gs_texture_t *frame)
 	}
 
 	float focus;
-	struct pb_depth_extra extra = {.frame = in->want_frame ? in->frame_buf : NULL};
+	struct pb_depth_extra extra = {.frame = in->want_frame || in->history ? in->frame_buf : NULL};
 	if (pb_depth_worker_fetch(worker, id, &in->seq, in->depth_buf, &focus, &in->depth_time, &extra)) {
 		gs_texture_set_image(in->depth_tex, (const uint8_t *)in->depth_buf, in->dw * sizeof(uint16_t), false);
 		in->have_depth = true;
@@ -301,6 +337,22 @@ void pb_depth_input_exchange(struct pb_depth_input *in, gs_texture_t *frame)
 		if (extra.got_frame)
 			gs_texture_set_image(in->frame_tex, in->frame_buf, in->dw * 4, false);
 		in->have_frame = extra.got_frame;
+		if (in->history) {
+			struct pb_depth_past *p = &in->past[in->past_next];
+			if (!p->depth)
+				p->depth = gs_texture_create(in->dw, in->dh, GS_R16, 1, NULL, GS_DYNAMIC);
+			if (!p->frame)
+				p->frame = gs_texture_create(in->dw, in->dh, GS_BGRA, 1, NULL, GS_DYNAMIC);
+			if (p->depth && p->frame) {
+				gs_texture_set_image(p->depth, (const uint8_t *)in->depth_buf, in->dw * sizeof(uint16_t),
+						     false);
+				if (extra.got_frame)
+					gs_texture_set_image(p->frame, in->frame_buf, in->dw * 4, false);
+				p->has_frame = extra.got_frame;
+				p->time = in->depth_time;
+				in->past_next = (in->past_next + 1) % PB_DEPTH_HISTORY;
+			}
+		}
 		in->centre_valid = extra.centre_valid;
 		in->cx = extra.cx;
 		in->cy = extra.cy;

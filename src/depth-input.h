@@ -39,6 +39,18 @@
 
 #define PB_DEPTH_RING 1
 
+/* With history on, the last this many depth maps or mattes are kept as
+ * textures with the frame each was made from, so a held back picture can
+ * be shown with the result made from it (frame-delay.h). */
+#define PB_DEPTH_HISTORY 8
+
+struct pb_depth_past {
+	gs_texture_t *depth; /* R16, as depth_tex */
+	gs_texture_t *frame; /* BGRA, the model's input frame */
+	uint64_t time;       /* video frame time it was made from, 0 for none */
+	bool has_frame;
+};
+
 struct pb_depth_input {
 	gs_effect_t *effect; /* has a Prep technique, `image` and `texel` */
 	gs_eparam_t *p_image;
@@ -64,6 +76,10 @@ struct pb_depth_input {
 	bool have_frame;
 	bool centre_valid;
 	float cx, cy;
+	/* Past results, when `history` is on. */
+	bool history;
+	struct pb_depth_past past[PB_DEPTH_HISTORY];
+	int past_next;
 	volatile long behind_x100; /* how far the shown depth trails the picture, ms */
 	uint64_t timing_logged;
 
@@ -108,6 +124,14 @@ void pb_depth_input_configure(struct pb_depth_input *in, enum pb_depth_model_id 
 
 /* From update, for the person model. Never waits. */
 void pb_depth_input_configure_matte(struct pb_depth_input *in, const struct pb_lock_params *lock, bool want_frame);
+
+/* From update. Keeps past results with their frames (and asks the worker
+ * for the frames) for a held back picture. Never waits. */
+void pb_depth_input_keep_history(struct pb_depth_input *in, bool keep);
+
+/* Render thread. The newest kept result made from a frame no later than
+ * `time` (within half a frame), or NULL when there is none. */
+const struct pb_depth_past *pb_depth_input_past(struct pb_depth_input *in, uint64_t time);
 
 /* Render thread. Leaves the worker without waiting (it stops on its own
  * thread if this was the last user); the next ready() joins again. */

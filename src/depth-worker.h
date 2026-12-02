@@ -67,8 +67,9 @@ int pb_depth_worker_add_consumer(struct pb_depth_worker *w);
 void pb_depth_worker_remove_consumer(struct pb_depth_worker *w, int id);
 
 void pb_depth_worker_set_params(struct pb_depth_worker *w, int id, float smoothing, enum pb_focus_mode mode);
-/* Matte models: the consumer's subject lock, and whether it wants the
- * model's own input frame with each matte (for the guided filter). */
+/* Matte models: the consumer's subject lock. Any model: whether it wants
+ * the model's own input frame with each result (for the guided filter, and
+ * to line a held back picture up with it). */
 void pb_depth_worker_set_matte(struct pb_depth_worker *w, int id, const struct pb_lock_params *lock, bool want_frame);
 
 /* True the first time it is called for a given video frame time, so only

@@ -162,9 +162,10 @@ static void post_consumers(struct pb_depth_worker *w, const float *result, const
 		if (matte && !c->lock_primed) {
 			pb_lock_init(&c->lk, mw, mh);
 			c->alpha = bmalloc(pixels * sizeof(float));
-			c->out_frame = bmalloc(pixels * 4);
 			c->lock_primed = true;
 		}
+		if (c->want_frame && !c->out_frame)
+			c->out_frame = bmalloc(pixels * 4);
 		active[i] = true;
 		smoothing[i] = c->smoothing;
 		mode[i] = c->mode;
@@ -207,9 +208,6 @@ static void post_consumers(struct pb_depth_worker *w, const float *result, const
 				const float a = c->alpha[p];
 				c->out[p] = (uint16_t)((a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a)) * 65535.0f + 0.5f);
 			}
-			c->out_frame_valid = want_frame[i];
-			if (want_frame[i])
-				memcpy(c->out_frame, frame, pixels * 4);
 			c->out_centre_valid = c->lk.centre_valid;
 			c->out_cx = c->lk.cx;
 			c->out_cy = c->lk.cy;
@@ -217,6 +215,9 @@ static void post_consumers(struct pb_depth_worker *w, const float *result, const
 			for (size_t p = 0; p < pixels; p++)
 				c->out[p] = (uint16_t)(c->post.depth[p] * 65535.0f + 0.5f);
 		}
+		c->out_frame_valid = want_frame[i] && c->out_frame;
+		if (c->out_frame_valid)
+			memcpy(c->out_frame, frame, pixels * 4);
 		c->out_focus = focus[i];
 		c->out_time = frame_time;
 		c->out_seq++;

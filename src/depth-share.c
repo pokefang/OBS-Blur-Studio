@@ -104,11 +104,49 @@ struct pb_depth_share *pb_depth_share_acquire(const void *key, enum pb_depth_mod
 	return s;
 }
 
+/* Workers stopped without waiting, each on a thread of its own. They are
+ * joined once done, and all of them when the module unloads, so no plugin
+ * code runs after OBS lets go of the module. */
+struct wind_down {
+	struct wind_down *next;
+	pthread_t thread;
+	struct pb_depth_worker *worker;
+	volatile long done;
+};
+
+static pthread_mutex_t wind_mutex = PTHREAD_MUTEX_INITIALIZER;
+static struct wind_down *winding;
+
 static void *wind_down(void *param)
 {
+	struct wind_down *wd = param;
 	os_set_thread_name("power-blur: depth wind down");
-	pb_depth_worker_destroy(param);
+	pb_depth_worker_destroy(wd->worker);
+	os_atomic_set_long(&wd->done, 1);
 	return NULL;
+}
+
+/* Joins the wind down threads that are done, or all of them. */
+static void join_wind_downs(bool all)
+{
+	pthread_mutex_lock(&wind_mutex);
+	struct wind_down **pp = &winding;
+	while (*pp) {
+		struct wind_down *wd = *pp;
+		if (all || os_atomic_load_long(&wd->done)) {
+			pthread_join(wd->thread, NULL);
+			*pp = wd->next;
+			bfree(wd);
+		} else {
+			pp = &wd->next;
+		}
+	}
+	pthread_mutex_unlock(&wind_mutex);
+}
+
+void pb_depth_share_shutdown(void)
+{
+	join_wind_downs(true);
 }
 
 void pb_depth_share_release(struct pb_depth_share *s, bool wait)
@@ -135,11 +173,20 @@ void pb_depth_share_release(struct pb_depth_share *s, bool wait)
 	if (stop && wait) {
 		pb_depth_worker_destroy(stop);
 	} else if (stop) {
-		pthread_t thread;
-		if (pthread_create(&thread, NULL, wind_down, stop) == 0)
-			pthread_detach(thread);
-		else
+		join_wind_downs(false);
+		struct wind_down *wd = bzalloc(sizeof(*wd));
+		wd->worker = stop;
+		pthread_mutex_lock(&wind_mutex);
+		if (pthread_create(&wd->thread, NULL, wind_down, wd) == 0) {
+			wd->next = winding;
+			winding = wd;
+			wd = NULL;
+		}
+		pthread_mutex_unlock(&wind_mutex);
+		if (wd) {
 			pb_depth_worker_destroy(stop);
+			bfree(wd);
+		}
 	}
 }
 

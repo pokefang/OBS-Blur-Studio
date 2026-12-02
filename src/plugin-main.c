@@ -11,6 +11,9 @@
 #include <obs-module.h>
 
 #include "live-state.h"
+#ifdef __APPLE__
+#include "depth-share.h"
+#endif
 
 #ifndef PLUGIN_VERSION
 #define PLUGIN_VERSION "0.0.0"
@@ -48,5 +51,9 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+#ifdef __APPLE__
+	/* Models let go of without waiting may still be stopping. */
+	pb_depth_share_shutdown();
+#endif
 	pb_live_state_free();
 }

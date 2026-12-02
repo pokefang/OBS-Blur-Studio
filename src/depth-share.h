@@ -55,6 +55,10 @@ struct pb_depth_share *pb_depth_share_acquire(const void *key, enum pb_depth_mod
  * the module when OBS quits. */
 void pb_depth_share_release(struct pb_depth_share *s, bool wait);
 
+/* Waits for every worker still stopping on its own thread. From module
+ * unload. */
+void pb_depth_share_shutdown(void);
+
 struct pb_depth_worker *pb_depth_share_worker(const struct pb_depth_share *s);
 /* This filter's consumer id in the worker, or -1 when the worker is full. */
 int pb_depth_share_consumer(const struct pb_depth_share *s);

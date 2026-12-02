@@ -138,6 +138,7 @@ Blurs what is near or far, like a shallow depth of field, from a depth map that 
 | Depth model | Standard (default) or Stable. See [Depth model](#depth-model-standard-or-stable). |
 | Run the model on | Neural Engine (default), GPU or Automatic. Standard only: Stable always runs on the GPU, so the choice is hidden. |
 | Keep the person sharp | Off by default. Runs the Person Key's person model too (shared with a Person Key on the same source) and keeps everything it cuts out sharp, outline included. Depth then only shapes the blur behind you. |
+| Line up video with the cutout | With Keep the person sharp, off by default. As in the Person Key: holds the picture back so the sharp outline and the picture are of the same frame (3 frames, 100 ms, with both models on an M4). |
 
 How it works:
 
@@ -203,7 +204,9 @@ Removes the background around a person without a green screen, like Depth Key, b
 | Softness | Feathers the edge over this many pixels (0 to 32, default 1.5). |
 | Shrink / grow | Moves the edge in (positive) or out (negative) by this many pixels. |
 | Edge refine | How closely the edge follows outlines in the picture instead of the model's coarse cutout (default 100%). |
-| Faster edges | Off by default. Fits the edge on the frame the cutout was made from and moves it onto the current picture: about 0.8 frames behind instead of 2, but an edge moving fast can look see-through. |
+| Faster edges | Off by default. Fits the edge on the frame the cutout was made from and moves it onto the current picture: about 0.8 frames behind instead of 2, but an edge moving fast can look see-through. Hidden while Line up video is on. |
+| Line up video with the cutout | Off by default. Holds the picture back by the time the cutout takes (2 frames, 67 ms at 30 fps, on an M4) and shows each frame with the cutout made from that very frame, so a moving hand stays inside the cutout. See [Line up video](#line-up-video-with-the-cutout). |
+| Hold back | With Line up on: Automatic (default) or 1 to 5 frames. |
 
 How it works:
 
@@ -235,6 +238,28 @@ Containment (`tools/depth-e2e/run.sh ... person contain`, a `tools/person-seg/ma
 | Keep only the person, no zone | 0.03 | 0.00 | 1.00 |
 | Defaults | 0.03 | 0.00 | 1.00 |
 
+### Line up video with the cutout
+
+The cutout always trails the picture a little: the model needs the frame first. Normally the filter shows the newest picture with the newest cutout, made about 2 frames earlier, so a fast hand pokes out of its cutout at the leading edge and leaves a gap behind. With **Line up video with the cutout** the filter keeps the last few frames, shows the frame the newest cutout was made from, and fits the cutout's edge on that same frame. Picture and cutout then match exactly, and the whole video runs a fixed few frames late.
+
+- **Set your audio to match.** The status line under the option shows the delay, for example "Video held back 67 ms (2 frames)". In OBS open Edit > Advanced Audio Properties and set your mic's Sync Offset to that number, so your voice stays in sync with your lips. The delay does not change while you stream.
+- **Automatic** starts at 2 frames, watches how old the cutout is when it is shown for a second (after a second to warm up), and settles on the age it reaches nearly every frame. From then on it stays fixed, and only steps up one frame (once, logged) if cutouts keep arriving too late for the held back frame. Frames the model skips while busy do not count; those frames show the cutout made just before. Pick 1 to 5 frames to set it yourself.
+- **Never stale:** after a pause in rendering, a scene cut, a model switch or a change of size, only frames from the last few frame times are shown, never an old one, and the delay builds back up over a few frames. A picture whose cutout is not there yet shows with the newest one made before it.
+- **Memory:** the held frames live on the GPU, 7 full frames of the source at its own format: about 58 MB at 1920 x 1080 (8 bit), 232 MB at 3840 x 2160, twice that for 16 bit (HDR) sources. Plus 8 small cutouts with their small frames, about 7 MB.
+- **Depth Blur** offers the same option with Keep the person sharp: the person outline and the picture line up exactly, and the depth shown is the newest made no later than that frame (it trails by another frame or so, which only moves the background blur).
+
+Measured through libobs on an Apple M4 (`tools/depth-e2e/run.sh ... person align <sequence>`, then `tools/person-seg/align-measure.py`). The script works out which input frame each output picture is by matching its pixels (every frame has fresh noise, so the match is exact), then how many frames the alpha is off from that frame's true outline:
+
+| Setup | Picture held back | Cutout off its picture while moving |
+| --- | --- | --- |
+| Person Key, Line up on (3 runs, person sliding at 360 px a second) | 2 frames | 0.00 to 0.02 frames |
+| Person Key, Line up off (same runs) | 0 frames | 1.95 to 1.99 frames |
+| Person Key, Line up on, hand speed (1080 px a second) | 2 frames | 0.00 frames |
+| Person Key, Line up off, hand speed | 0 frames | 2.00 to 2.01 frames |
+| Depth Blur with the person, Line up on (4 runs) | 3 frames | not measured (its output has no alpha to compare) |
+
+In each run 1 to 5 of about 236 frames measured a frame more or less of delay, with or without the option (the test's own timing). Render thread time stayed under 7 ms per frame with the option on.
+
 Person Key limits (first pass):
 
 - Something that touches you and sits inside the zone joins you: in the test the lookalike, pressed against your head, is kept while it touches (0.67) and fades out about a second after it moves off. The Safety box can cut such a spot for good.
@@ -242,6 +267,7 @@ Person Key limits (first pass):
 - The edge follows the guided filter's 512 x 288 fit: fine hair comes out soft, and a background close to your colour (dark cap against a dark room) can leave a faint rim. A little Shrink / grow hides it.
 - Depth is not used to drop things far behind you. The depth model would add its own 3 or more frames of lag and a second model on the Neural Engine, which is the opposite of what the Person Key is for.
 - Faster edges makes a fast moving edge see-through for a frame or two, which is why it is off.
+- Line up video delays the whole picture, so audio needs the matching Sync Offset by hand. Depth Key does not have the option yet.
 - macOS only (Core ML and Vision).
 
 ## Depth model: Standard or Stable
@@ -328,7 +354,7 @@ What has been checked so far, on macOS arm64:
 - **Depth Key:** `tools/depth-e2e/run.sh <plugin> <image> <out> key [sequence]` keys a still (each view, Manual cutoff, Shrink / grow and Edge refine variants), puts it in a scene over a colour layer to check the alpha composites in OBS, times it against Depth Blur and with both on one source, and plays a frame sequence (`tools/depth-quality/make_seq.py`) through it at 30 fps, saving every keyed frame. Not yet tried in the OBS app.
 - **Depth lag:** `tools/depth-e2e/run.sh <plugin> <image> <out> lag <sequence>` plays a `tools/depth-quality/make_lag_seq.py` sequence (a cutout that moves, stops, moves back, then a cut to the mirror image) through Depth Blur's Depth map view on each model, with and without smoothing, and prints the plugin's timing log; `tools/depth-e2e/lag-measure.py <sequence> <out>` turns it into lag while moving, settling after a stop, and the step response to the cut. Not yet tried in the OBS app.
 - **Depth model choice:** `tools/depth-e2e/run.sh <plugin> <image> <out> models <sequence>` plays a moving sequence through Depth Blur's Depth map view on Standard, on Stable, while switching between them, and with the filter off as a control, then times a still on each model; `tools/depth-e2e/model-compare.py <sequence> <out>` turns that into flicker, lag after each switch and render thread times, and the test prints each model load and switch with the frame it happened on. `E2E_MODEL=stable` runs the Depth Blur and Depth Key tests on Stable. Not yet tried in the OBS app.
-- **Person Key:** `tools/depth-e2e/run.sh <plugin> <image> <out> person still` keys a still with each view and with the lock off, Faster edges, Edge refine off and a safety box, and renders Depth Blur with and without Keep the person sharp. `... person lag <sequence>` plays a `tools/person-seg/make_person_seq.py` sequence through the Person Key (lock on, off, regions only, Faster edges) and Depth Key, keeps every matte, prints render thread times, and switches Depth Blur's person option on and off every second while playing; `tools/person-seg/measure.py <sequence> <out>/<setup> ...` gives lag, cut recovery and flicker. `... person contain <sequence>` plays a `tools/person-seg/make_contain_seq.py` sequence with the lock off and on; `tools/person-seg/contain-measure.py <sequence> <out>/<setup> ... --sheet sheet.png` scores leakage and coverage and saves a contact sheet. Not yet tried in the OBS app.
+- **Person Key:** `tools/depth-e2e/run.sh <plugin> <image> <out> person still` keys a still with each view and with the lock off, Faster edges, Edge refine off and a safety box, and renders Depth Blur with and without Keep the person sharp. `... person lag <sequence>` plays a `tools/person-seg/make_person_seq.py` sequence through the Person Key (lock on, off, regions only, Faster edges) and Depth Key, keeps every matte, prints render thread times, and switches Depth Blur's person option on and off every second while playing; `tools/person-seg/measure.py <sequence> <out>/<setup> ...` gives lag, cut recovery and flicker. `... person align <sequence>` plays it through the Result view with and without Line up video, and Depth Blur lined up, keeping colour and alpha; `tools/person-seg/align-measure.py <sequence> <out>/<setup> ...` gives the picture delay and how far the cutout is off its picture. `... person contain <sequence>` plays a `tools/person-seg/make_contain_seq.py` sequence with the lock off and on; `tools/person-seg/contain-measure.py <sequence> <out>/<setup> ... --sheet sheet.png` scores leakage and coverage and saves a contact sheet. Not yet tried in the OBS app.
 - **Subject lock:** `tools/subject-lock-test/run.sh` builds `src/subject-lock.c` alone and checks that a separate region a few pixels from the person is dropped (not held up by the person's own soft edge), and that a region that was kept with the person fades out over several frames as it slides away rather than vanishing in one.
 - **Not yet checked:** the Windows build.
 
@@ -348,6 +374,7 @@ src/depth-blur-filter.c   Depth Blur: settings, render passes
 src/depth-key-filter.c    Depth Key: settings, render passes
 src/person-key-filter.c   Person Key: settings, render passes
 src/person-matte.c/.h     colour guided filter from the small person matte to full resolution
+src/frame-delay.c/.h      holds the picture back to line it up with its matte
 src/subject-lock.c/.h     keeps the person matte on the main person: zone and connected regions
 src/person-track.m/.h     Apple Vision person tracker with a plain C interface
 src/power-window.c/.h     power window settings, properties and shader parameters

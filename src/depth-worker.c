@@ -20,7 +20,10 @@
 #include <string.h>
 
 /* At most this many depth maps per second, so the model does not take more
- * of the Neural Engine (and power) than a live blur needs. */
+ * of the Neural Engine (and power) than a live blur needs. Not for a matte
+ * model: it gets at most one frame per video frame anyway, and a limit of
+ * exactly one frame period locks in whatever delay it once added, so a
+ * 5 ms model would show its matte one frame late at random. */
 #define MAX_RATE_NS (1000000000ULL / 30ULL)
 
 /* A streaming model starts a new sequence after a pause this long (the
@@ -366,9 +369,10 @@ static void *worker_thread(void *data)
 		if (w->stop)
 			break;
 
-		/* Wait out the rate limit first, then take the newest frame. */
+		/* Wait out the rate limit first, then take the newest frame. A
+		 * matte model starts at once. */
 		uint64_t start = os_gettime_ns();
-		if (last_start && start - last_start < MAX_RATE_NS) {
+		if (!matte && last_start && start - last_start < MAX_RATE_NS) {
 			os_sleepto_ns(last_start + MAX_RATE_NS);
 			start = os_gettime_ns();
 		}

@@ -12,6 +12,8 @@ add_library(${PROJECT_NAME} MODULE
   src/scene-items.h
   src/live-state.c
   src/live-state.h
+  src/power-window.c
+  src/power-window.h
 )
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE PLUGIN_VERSION="${PROJECT_VERSION}")

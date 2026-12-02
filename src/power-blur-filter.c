@@ -20,6 +20,7 @@
 #include <math.h>
 
 #include "live-state.h"
+#include "power-window.h"
 #include "scene-items.h"
 
 /* ------------------------------------------------------------------------- */
@@ -32,15 +33,7 @@
 #define S_AMOUNT "blur_amount"
 #define S_ANGLE "blur_angle"
 #define S_WINDOW "power_window"
-#define S_SHAPE "shape"
-#define S_CENTER_X "center_x"
-#define S_CENTER_Y "center_y"
-#define S_WIDTH "width"
-#define S_HEIGHT "height"
-#define S_ROTATION "rotation"
-#define S_ROUNDNESS "roundness"
-#define S_FEATHER_IN "feather_inner"
-#define S_FEATHER_OUT "feather_outer"
+/* The shape settings are PB_S_SHAPE and the rest, from power-window.h. */
 #define S_INVERT "invert"
 #define S_OUTLINE "outline"
 #define S_OUTLINE_ALWAYS_WARNING "outline_always_warning"
@@ -59,11 +52,6 @@ enum blur_target {
 enum blur_type {
 	TYPE_GAUSSIAN = 0,
 	TYPE_DIRECTIONAL = 1,
-};
-
-enum mask_shape {
-	SHAPE_RECTANGLE = 0,
-	SHAPE_ELLIPSE = 1,
 };
 
 enum outline_mode {
@@ -147,14 +135,7 @@ struct power_blur {
 	gs_eparam_t *p_blur_dir;
 	gs_eparam_t *p_sigma;
 	gs_eparam_t *p_gauss_taps;
-	gs_eparam_t *p_frame_size;
-	gs_eparam_t *p_mask_center;
-	gs_eparam_t *p_mask_half;
-	gs_eparam_t *p_mask_rot;
-	gs_eparam_t *p_mask_round;
-	gs_eparam_t *p_feather_in;
-	gs_eparam_t *p_feather_out;
-	gs_eparam_t *p_mask_shape;
+	struct pb_window_params p_window;
 	gs_eparam_t *p_mask_mode;
 	gs_eparam_t *p_outline_unit;
 	gs_eparam_t *p_outline_alpha;
@@ -182,15 +163,7 @@ struct power_blur {
 	float amount;
 	float angle;
 	bool window;
-	enum mask_shape shape;
-	float center_x;
-	float center_y;
-	float width;
-	float height;
-	float rotation;
-	float roundness;
-	float feather_in;
-	float feather_out;
+	struct pb_window win;
 	bool invert;
 	enum outline_mode outline;
 };
@@ -379,12 +352,7 @@ static void set_mask_params(struct power_blur *f, uint32_t w, uint32_t h, float 
 	const float fw = (float)w;
 	const float fh = (float)h;
 	const float short_side = fw < fh ? fw : fh;
-	const float hx = f->width * 0.005f * fw;
-	const float hy = f->height * 0.005f * fh;
-	const float small_half = hx < hy ? hx : hy;
-	const float rad = RAD(f->rotation);
 	float unit = short_side / OUTLINE_UNIT_DIVISOR;
-	struct vec2 v;
 	int mode = 0;
 
 	if (f->window)
@@ -392,18 +360,7 @@ static void set_mask_params(struct power_blur *f, uint32_t w, uint32_t h, float 
 	if (unit < 1.0f)
 		unit = 1.0f;
 
-	vec2_set(&v, fw, fh);
-	gs_effect_set_vec2(f->p_frame_size, &v);
-	vec2_set(&v, f->center_x * 0.01f * fw, f->center_y * 0.01f * fh);
-	gs_effect_set_vec2(f->p_mask_center, &v);
-	vec2_set(&v, hx, hy);
-	gs_effect_set_vec2(f->p_mask_half, &v);
-	vec2_set(&v, cosf(rad), sinf(rad));
-	gs_effect_set_vec2(f->p_mask_rot, &v);
-	gs_effect_set_float(f->p_mask_round, f->roundness * 0.01f * small_half);
-	gs_effect_set_float(f->p_feather_in, f->feather_in * 0.01f * short_side);
-	gs_effect_set_float(f->p_feather_out, f->feather_out * 0.01f * short_side);
-	gs_effect_set_int(f->p_mask_shape, (int)f->shape);
+	pb_window_set(&f->p_window, &f->win, w, h, 0.0f, 0.0f);
 	gs_effect_set_int(f->p_mask_mode, mode);
 	gs_effect_set_float(f->p_outline_unit, unit);
 	gs_effect_set_float(f->p_outline_alpha, outline_alpha);
@@ -528,7 +485,7 @@ static const char *pb_get_name(void *type_data)
 /* The settings that move or reshape the power window. */
 struct window_state {
 	bool window;
-	enum mask_shape shape;
+	enum pb_window_shape shape;
 	float values[8];
 	bool invert;
 };
@@ -537,15 +494,15 @@ static void get_window_state(const struct power_blur *f, struct window_state *ws
 {
 	memset(ws, 0, sizeof(*ws));
 	ws->window = f->window;
-	ws->shape = f->shape;
-	ws->values[0] = f->center_x;
-	ws->values[1] = f->center_y;
-	ws->values[2] = f->width;
-	ws->values[3] = f->height;
-	ws->values[4] = f->rotation;
-	ws->values[5] = f->roundness;
-	ws->values[6] = f->feather_in;
-	ws->values[7] = f->feather_out;
+	ws->shape = f->win.shape;
+	ws->values[0] = f->win.center_x;
+	ws->values[1] = f->win.center_y;
+	ws->values[2] = f->win.width;
+	ws->values[3] = f->win.height;
+	ws->values[4] = f->win.rotation;
+	ws->values[5] = f->win.roundness;
+	ws->values[6] = f->win.feather_in;
+	ws->values[7] = f->win.feather_out;
 	ws->invert = f->invert;
 }
 
@@ -561,15 +518,7 @@ static void pb_update(void *data, obs_data_t *settings)
 	f->amount = (float)obs_data_get_double(settings, S_AMOUNT);
 	f->angle = (float)obs_data_get_double(settings, S_ANGLE);
 	f->window = obs_data_get_bool(settings, S_WINDOW);
-	f->shape = (enum mask_shape)obs_data_get_int(settings, S_SHAPE);
-	f->center_x = (float)obs_data_get_double(settings, S_CENTER_X);
-	f->center_y = (float)obs_data_get_double(settings, S_CENTER_Y);
-	f->width = (float)obs_data_get_double(settings, S_WIDTH);
-	f->height = (float)obs_data_get_double(settings, S_HEIGHT);
-	f->rotation = (float)obs_data_get_double(settings, S_ROTATION);
-	f->roundness = (float)obs_data_get_double(settings, S_ROUNDNESS);
-	f->feather_in = (float)obs_data_get_double(settings, S_FEATHER_IN);
-	f->feather_out = (float)obs_data_get_double(settings, S_FEATHER_OUT);
+	pb_window_read(&f->win, settings);
 	f->invert = obs_data_get_bool(settings, S_INVERT);
 	f->outline = (enum outline_mode)obs_data_get_int(settings, S_OUTLINE);
 
@@ -636,14 +585,7 @@ static void *pb_create(obs_data_t *settings, obs_source_t *context)
 	GET_PARAM(p_blur_dir, "blur_dir");
 	GET_PARAM(p_sigma, "sigma");
 	GET_PARAM(p_gauss_taps, "gauss_taps");
-	GET_PARAM(p_frame_size, "frame_size");
-	GET_PARAM(p_mask_center, "mask_center");
-	GET_PARAM(p_mask_half, "mask_half");
-	GET_PARAM(p_mask_rot, "mask_rot");
-	GET_PARAM(p_mask_round, "mask_round");
-	GET_PARAM(p_feather_in, "feather_in");
-	GET_PARAM(p_feather_out, "feather_out");
-	GET_PARAM(p_mask_shape, "mask_shape");
+	pb_window_params_init(&f->p_window, f->effect);
 	GET_PARAM(p_mask_mode, "mask_mode");
 	GET_PARAM(p_outline_unit, "outline_unit");
 	GET_PARAM(p_outline_alpha, "outline_alpha");
@@ -793,8 +735,7 @@ static bool refresh_visibility(obs_properties_t *props, obs_property_t *p, obs_d
 	obs_property_set_visible(obs_properties_get(props, S_LAYER_MISSING), missing);
 	obs_property_set_visible(obs_properties_get(props, S_ANGLE),
 				 obs_data_get_int(settings, S_TYPE) == TYPE_DIRECTIONAL);
-	obs_property_set_visible(obs_properties_get(props, S_ROUNDNESS),
-				 obs_data_get_int(settings, S_SHAPE) == SHAPE_RECTANGLE);
+	pb_window_refresh(props, settings);
 	obs_property_set_visible(obs_properties_get(props, S_OUTLINE_ALWAYS_WARNING), outline == OUTLINE_ALWAYS);
 	obs_property_set_visible(obs_properties_get(props, S_OUTLINE_LIVE_INFO),
 				 outline == OUTLINE_ADJUSTING && pb_live_state_active());
@@ -899,29 +840,8 @@ static obs_properties_t *pb_properties(void *data)
 	p = obs_properties_add_text(win, S_OUTLINE_LIVE_INFO, T_("PowerBlur.Outline.LiveInfo"), OBS_TEXT_INFO);
 	obs_property_text_set_info_type(p, OBS_TEXT_INFO_NORMAL);
 
-	p = obs_properties_add_list(win, S_SHAPE, T_("PowerBlur.Shape"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
-	obs_property_list_add_int(p, T_("PowerBlur.Shape.Rectangle"), SHAPE_RECTANGLE);
-	obs_property_list_add_int(p, T_("PowerBlur.Shape.Ellipse"), SHAPE_ELLIPSE);
-	obs_property_set_modified_callback(p, refresh_visibility);
-
-	p = obs_properties_add_float_slider(win, S_CENTER_X, T_("PowerBlur.CenterX"), 0.0, 100.0, 0.1);
-	obs_property_float_set_suffix(p, "%");
-	p = obs_properties_add_float_slider(win, S_CENTER_Y, T_("PowerBlur.CenterY"), 0.0, 100.0, 0.1);
-	obs_property_float_set_suffix(p, "%");
-	p = obs_properties_add_float_slider(win, S_WIDTH, T_("PowerBlur.Width"), 0.0, 200.0, 0.1);
-	obs_property_float_set_suffix(p, "%");
-	p = obs_properties_add_float_slider(win, S_HEIGHT, T_("PowerBlur.Height"), 0.0, 200.0, 0.1);
-	obs_property_float_set_suffix(p, "%");
-	p = obs_properties_add_float_slider(win, S_ROTATION, T_("PowerBlur.Rotation"), -180.0, 180.0, 0.5);
-	obs_property_float_set_suffix(p, "°");
-	p = obs_properties_add_float_slider(win, S_ROUNDNESS, T_("PowerBlur.Roundness"), 0.0, 100.0, 1.0);
-	obs_property_float_set_suffix(p, "%");
-	p = obs_properties_add_float_slider(win, S_FEATHER_IN, T_("PowerBlur.FeatherInner"), 0.0, 50.0, 0.1);
-	obs_property_float_set_suffix(p, "%");
-	obs_property_set_long_description(p, T_("PowerBlur.Feather.Description"));
-	p = obs_properties_add_float_slider(win, S_FEATHER_OUT, T_("PowerBlur.FeatherOuter"), 0.0, 50.0, 0.1);
-	obs_property_float_set_suffix(p, "%");
-	obs_property_set_long_description(p, T_("PowerBlur.Feather.Description"));
+	pb_window_add_properties(win);
+	obs_property_set_modified_callback(obs_properties_get(win, PB_S_SHAPE), refresh_visibility);
 	obs_properties_add_bool(win, S_INVERT, T_("PowerBlur.Invert"));
 
 	p = obs_properties_add_group(props, S_WINDOW, T_("PowerBlur.Window"), OBS_GROUP_CHECKABLE, win);
@@ -938,15 +858,15 @@ static void pb_defaults(obs_data_t *settings)
 	obs_data_set_default_double(settings, S_AMOUNT, 20.0);
 	obs_data_set_default_double(settings, S_ANGLE, 0.0);
 	obs_data_set_default_bool(settings, S_WINDOW, false);
-	obs_data_set_default_int(settings, S_SHAPE, SHAPE_RECTANGLE);
-	obs_data_set_default_double(settings, S_CENTER_X, 50.0);
-	obs_data_set_default_double(settings, S_CENTER_Y, 50.0);
-	obs_data_set_default_double(settings, S_WIDTH, 50.0);
-	obs_data_set_default_double(settings, S_HEIGHT, 50.0);
-	obs_data_set_default_double(settings, S_ROTATION, 0.0);
-	obs_data_set_default_double(settings, S_ROUNDNESS, 0.0);
-	obs_data_set_default_double(settings, S_FEATHER_IN, 0.0);
-	obs_data_set_default_double(settings, S_FEATHER_OUT, 5.0);
+	obs_data_set_default_int(settings, PB_S_SHAPE, PB_SHAPE_RECTANGLE);
+	obs_data_set_default_double(settings, PB_S_CENTER_X, 50.0);
+	obs_data_set_default_double(settings, PB_S_CENTER_Y, 50.0);
+	obs_data_set_default_double(settings, PB_S_WIDTH, 50.0);
+	obs_data_set_default_double(settings, PB_S_HEIGHT, 50.0);
+	obs_data_set_default_double(settings, PB_S_ROTATION, 0.0);
+	obs_data_set_default_double(settings, PB_S_ROUNDNESS, 0.0);
+	obs_data_set_default_double(settings, PB_S_FEATHER_IN, 0.0);
+	obs_data_set_default_double(settings, PB_S_FEATHER_OUT, 5.0);
 	obs_data_set_default_bool(settings, S_INVERT, false);
 	obs_data_set_default_int(settings, S_OUTLINE, OUTLINE_ADJUSTING);
 }

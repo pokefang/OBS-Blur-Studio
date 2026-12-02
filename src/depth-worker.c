@@ -35,6 +35,7 @@ struct consumer {
 	float smoothing;
 	enum pb_focus_mode mode;
 	struct pb_depth_post post;
+	uint64_t post_time; /* frame time of the last map through `post` */
 	uint16_t *out;
 	float out_focus;
 	uint64_t out_seq;
@@ -105,9 +106,16 @@ static void post_consumers(struct pb_depth_worker *w, const float *disparity, ui
 	pthread_mutex_unlock(&w->out_mutex);
 
 	float focus[PB_DEPTH_MAX_CONSUMERS];
-	for (int i = 0; i < PB_DEPTH_MAX_CONSUMERS; i++)
-		if (active[i])
-			focus[i] = pb_depth_post_process(&w->consumers[i].post, disparity, smoothing[i], mode[i]);
+	for (int i = 0; i < PB_DEPTH_MAX_CONSUMERS; i++) {
+		if (!active[i])
+			continue;
+		struct consumer *c = &w->consumers[i];
+		const float seconds = c->post_time && frame_time > c->post_time
+					      ? (float)(frame_time - c->post_time) / 1e9f
+					      : 1.0f / 30.0f;
+		c->post_time = frame_time;
+		focus[i] = pb_depth_post_process(&c->post, disparity, smoothing[i], mode[i], seconds);
+	}
 
 	pthread_mutex_lock(&w->out_mutex);
 	for (int i = 0; i < PB_DEPTH_MAX_CONSUMERS; i++) {

@@ -17,6 +17,8 @@
  *   whole map jump.
  * - Each pixel is smoothed over time against flicker, but follows quickly
  *   when it changes a lot, so moving people do not leave trails.
+ * - All of it is set in time, not in depth maps, so a slower model (fewer
+ *   maps a second) settles in the same time instead of lagging behind.
  * - Auto focus picks a depth from the centre or from the nearest subject.
  */
 
@@ -50,9 +52,11 @@ void pb_depth_post_init(struct pb_depth_post *p, uint32_t width, uint32_t height
 void pb_depth_post_free(struct pb_depth_post *p);
 
 /* `disparity` is width * height model output (larger is nearer).
- * `smoothing` is 0 (none) to 1 (heavy). Returns the auto focus depth for
- * `mode`, or -1 for manual. */
-float pb_depth_post_process(struct pb_depth_post *p, const float *disparity, float smoothing, enum pb_focus_mode mode);
+ * `smoothing` is 0 (none) to 1 (heavy). `seconds` is the time between the
+ * frames this map and the previous one were made from. Returns the auto
+ * focus depth for `mode`, or -1 for manual. */
+float pb_depth_post_process(struct pb_depth_post *p, const float *disparity, float smoothing, enum pb_focus_mode mode,
+			    float seconds);
 
 #ifdef __cplusplus
 }

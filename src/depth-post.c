@@ -17,7 +17,10 @@
 /* Percentiles that set the normalized range. */
 #define RANGE_LO_PCT 0.02f
 #define RANGE_HI_PCT 0.98f
-/* How fast the range follows a new frame, per depth update. */
+/* Every rate below is per 1/30 s and is scaled to the time between maps
+ * (see step_rate). */
+#define RATE_HZ 30.0f
+/* How fast the range follows a new frame. */
 #define RANGE_RATE 0.15f
 /* A pixel that moves more than this follows at FAST_RATE at least. */
 #define MOTION_STEP 0.2f
@@ -28,6 +31,16 @@
 #define NEAREST_PCT 0.05f
 /* Every SAMPLE_STEP pixel on each axis feeds the percentiles. */
 #define SAMPLE_STEP 4
+
+/* A rate set per 1/30 s, for a step of `seconds`: the same exponential
+ * decay over the same time, however many maps fall in it. */
+static float step_rate(float rate, float seconds)
+{
+	if (rate >= 1.0f)
+		return 1.0f;
+	const float steps = seconds * RATE_HZ;
+	return 1.0f - powf(1.0f - rate, steps);
+}
 
 static int cmp_float(const void *a, const void *b)
 {
@@ -83,8 +96,12 @@ static float auto_focus(struct pb_depth_post *p, enum pb_focus_mode mode)
 	return percentile(p->samples, n, NEAREST_PCT);
 }
 
-float pb_depth_post_process(struct pb_depth_post *p, const float *disparity, float smoothing, enum pb_focus_mode mode)
+float pb_depth_post_process(struct pb_depth_post *p, const float *disparity, float smoothing, enum pb_focus_mode mode,
+			    float seconds)
 {
+	/* Between a 60th of a second and one second: a pause (source hidden)
+	 * should not count as many steps of catching up at once. */
+	seconds = seconds < 1.0f / 60.0f ? 1.0f / 60.0f : (seconds > 1.0f ? 1.0f : seconds);
 	const uint32_t w = p->width, h = p->height;
 	const size_t count = (size_t)w * h;
 
@@ -100,8 +117,9 @@ float pb_depth_post_process(struct pb_depth_post *p, const float *disparity, flo
 		p->lo = lo;
 		p->hi = hi;
 	} else {
-		p->lo += (lo - p->lo) * RANGE_RATE;
-		p->hi += (hi - p->hi) * RANGE_RATE;
+		const float r = step_rate(RANGE_RATE, seconds);
+		p->lo += (lo - p->lo) * r;
+		p->hi += (hi - p->hi) * r;
 	}
 
 	const float span = p->hi - p->lo;
@@ -110,7 +128,8 @@ float pb_depth_post_process(struct pb_depth_post *p, const float *disparity, flo
 		smoothing = 0.0f;
 	if (smoothing > 1.0f)
 		smoothing = 1.0f;
-	const float rate = 1.0f - 0.9f * smoothing;
+	const float rate = step_rate(1.0f - 0.9f * smoothing, seconds);
+	const float fast = step_rate(FAST_RATE, seconds);
 
 	for (size_t i = 0; i < count; i++) {
 		float near = (disparity[i] - p->lo) * inv;
@@ -121,7 +140,7 @@ float pb_depth_post_process(struct pb_depth_post *p, const float *disparity, flo
 			p->depth[i] = d;
 		} else {
 			const float diff = d - p->depth[i];
-			const float r = fabsf(diff) > MOTION_STEP && rate < FAST_RATE ? FAST_RATE : rate;
+			const float r = fabsf(diff) > MOTION_STEP && rate < fast ? fast : rate;
 			p->depth[i] += diff * r;
 		}
 	}
@@ -136,7 +155,7 @@ float pb_depth_post_process(struct pb_depth_post *p, const float *disparity, flo
 	if (!p->focus_primed)
 		p->focus = f;
 	else
-		p->focus += (f - p->focus) * FOCUS_RATE;
+		p->focus += (f - p->focus) * step_rate(FOCUS_RATE, seconds);
 	p->focus_primed = true;
 	return p->focus;
 }

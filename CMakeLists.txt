@@ -44,6 +44,9 @@ if(APPLE)
     src/depth-share.h
     src/depth-worker.c
     src/depth-worker.h
+    src/person-key-filter.c
+    src/person-matte.c
+    src/person-matte.h
     src/person-track.h
     src/person-track.m
     src/subject-lock.c

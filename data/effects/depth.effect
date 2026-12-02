@@ -1,5 +1,6 @@
 // Depth shaders for OBS Studio: Depth Blur (fake depth of field) and Depth
-// Key (keeps what is nearer than a cutoff), from one depth map.
+// Key (keeps what is nearer than a cutoff), from one depth map, and the
+// Person Key (a person matte refined with a colour guided filter).
 //
 // Colour passes read and write premultiplied alpha in linear light, like
 // power-blur.effect. The CoC and Matte passes write data (blur radius,
@@ -52,6 +53,31 @@ uniform float blur_radius;
 uniform float choke;
 // Edge feather width, in px.
 uniform float softness;
+
+// Person matte.
+// The model's low resolution alpha (r), 1 is the person.
+uniform texture2d person_tex;
+// The low resolution frame the guided filter is fit on: the current small
+// frame, or the frame the matte was made from.
+uniform texture2d gf_guide;
+// Guided filter statistics (four groups) and coefficients.
+uniform texture2d gf_s0;
+uniform texture2d gf_s1;
+uniform texture2d gf_s2;
+uniform texture2d gf_s3;
+uniform texture2d gf_coef;
+// Which statistics group GfStats writes (0 to 3).
+uniform int gf_group;
+// Box radius in low resolution texels, and the regularisation.
+uniform float gf_radius;
+uniform float gf_eps;
+// 0 plain upsample of the matte, 1 fully guided.
+uniform float gf_amount;
+// 1 multiplies the matte by the safety box.
+uniform int box_on;
+
+// Power window shape for the safety box.
+#include "power-window.inc"
 
 sampler_state linearClamp {
 	Filter    = Linear;
@@ -285,6 +311,152 @@ float4 PSKeyOutput(VertData v_in) : TARGET
 	// Linear light: small values already read strongly once encoded.
 	float3 removed = c.rgb * 0.2 + float3(0.05, 0.0, 0.005) * c.a;
 	return float4(lerp(removed, c.rgb, a), c.a);
+}
+
+// ---------------------------------------------------------------------------
+// Person matte: colour guided filter (He, Sun and Tang), fast version
+// ---------------------------------------------------------------------------
+//
+// The matte comes from the model at low resolution. A guided filter fits,
+// in each small window, alpha as a linear function of colour there
+// (alpha = a . rgb + b), on the low resolution frame. The coefficients,
+// averaged and upsampled, are applied to the full resolution colour, so the
+// edge lands on the real outline in the picture. A colour guide (not grey)
+// keeps a dark cap apart from a dark room. Colour is sRGB encoded for this,
+// which spreads dark tones out.
+
+float3 srgb_encode(float3 c)
+{
+	c = saturate(c);
+	float3 lo = c * 12.92;
+	float3 hi = 1.055 * pow(c, float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - 0.055;
+	return float3(c.r <= 0.0031308 ? lo.r : hi.r, c.g <= 0.0031308 ? lo.g : hi.g,
+		      c.b <= 0.0031308 ? lo.b : hi.b);
+}
+
+// The guide colour at a low resolution texel.
+float3 gf_colour(float2 uv)
+{
+	return srgb_encode(gf_guide.Sample(linearClamp, uv).rgb);
+}
+
+float4 gf_products(float2 uv)
+{
+	float3 I = gf_colour(uv);
+	float p = person_tex.Sample(linearClamp, uv).r;
+	if (gf_group == 0)
+		return float4(I, p);
+	if (gf_group == 1)
+		return float4(I * p, 0.0);
+	if (gf_group == 2)
+		return float4(I.r * I.r, I.r * I.g, I.r * I.b, I.g * I.g);
+	return float4(I.g * I.b, I.b * I.b, 0.0, 0.0);
+}
+
+// One axis (blur_dir, in UV per texel) of the box mean of one group of
+// products. The other axis is GfBox.
+float4 PSGfStats(VertData v_in) : TARGET
+{
+	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+	int r = int(gf_radius);
+	for (int i = -8; i <= 8; i++) {
+		if (i >= -r && i <= r)
+			sum += gf_products(v_in.uv + blur_dir * float(i));
+	}
+	return sum / (2.0 * gf_radius + 1.0);
+}
+
+// One axis of a box mean of `image`.
+float4 PSGfBox(VertData v_in) : TARGET
+{
+	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+	int r = int(gf_radius);
+	for (int i = -8; i <= 8; i++) {
+		if (i >= -r && i <= r)
+			sum += image.Sample(linearClamp, v_in.uv + blur_dir * float(i));
+	}
+	return sum / (2.0 * gf_radius + 1.0);
+}
+
+// Per window: a = (cov(I) + eps)^-1 cov(I, p), b = mean(p) - a . mean(I).
+float4 PSGfSolve(VertData v_in) : TARGET
+{
+	float4 s0 = gf_s0.Sample(linearClamp, v_in.uv);
+	float4 s1 = gf_s1.Sample(linearClamp, v_in.uv);
+	float4 s2 = gf_s2.Sample(linearClamp, v_in.uv);
+	float4 s3 = gf_s3.Sample(linearClamp, v_in.uv);
+	float3 mI = s0.rgb;
+	float mp = s0.a;
+	float3 cov = s1.rgb - mI * mp;
+	float rr = s2.r - mI.r * mI.r + gf_eps;
+	float rg = s2.g - mI.r * mI.g;
+	float rb = s2.b - mI.r * mI.b;
+	float gg = s2.a - mI.g * mI.g + gf_eps;
+	float gb = s3.r - mI.g * mI.b;
+	float bb = s3.g - mI.b * mI.b + gf_eps;
+	// Inverse of the symmetric 3x3 by cofactors.
+	float c00 = gg * bb - gb * gb;
+	float c01 = rb * gb - rg * bb;
+	float c02 = rg * gb - rb * gg;
+	float c11 = rr * bb - rb * rb;
+	float c12 = rb * rg - rr * gb;
+	float c22 = rr * gg - rg * rg;
+	float det = rr * c00 + rg * c01 + rb * c02;
+	float3 a = float3(c00 * cov.r + c01 * cov.g + c02 * cov.b, c01 * cov.r + c11 * cov.g + c12 * cov.b,
+			  c02 * cov.r + c12 * cov.g + c22 * cov.b) / det;
+	float b = mp - dot(a, mI);
+	return float4(a, b);
+}
+
+// Full resolution matte: the averaged coefficients applied to the picture,
+// mixed with a plain upsample by gf_amount, times the safety box.
+float4 PSPersonMatte(VertData v_in) : TARGET
+{
+	float4 c = image.Sample(linearClamp, v_in.uv);
+	float3 I = srgb_encode(c.a > 0.0001 ? c.rgb / c.a : c.rgb);
+	float4 ab = gf_coef.Sample(linearClamp, v_in.uv);
+	float guided = saturate(dot(ab.rgb, I) + ab.a);
+	float plain = person_tex.Sample(linearClamp, v_in.uv).r;
+	float a = lerp(plain, guided, gf_amount);
+	if (box_on != 0)
+		a *= window_weight(v_in.uv);
+	return float4(a, 0.0, 0.0, 1.0);
+}
+
+technique GfStats
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSGfStats(v_in);
+	}
+}
+
+technique GfBox
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSGfBox(v_in);
+	}
+}
+
+technique GfSolve
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSGfSolve(v_in);
+	}
+}
+
+technique PersonMatte
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSPersonMatte(v_in);
+	}
 }
 
 technique Prep

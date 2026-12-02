@@ -7,7 +7,7 @@ One video filter, **Power Blur** (`power_blur_filter`), that blurs a source, a w
 - **Power window:** rectangle (with corner roundness) or circle/ellipse, with center, size, rotation, inner and outer feather, and Invert. Off blurs the whole frame. Inverted blurs outside the shape, which gives a blur vignette.
 - **Setup outline:** shows the window edge, its feather rings and its center while you adjust it, and stays off the live picture.
 
-On macOS there are two more filters driven by a depth model: **Depth Blur** (`depth_blur_filter`), fake depth of field, see [Depth Blur](#depth-blur-macos), and **Depth Key** (`depth_key_filter`), background removal without a green screen, see [Depth Key](#depth-key-macos).
+On macOS there are two more filters driven by a depth model: **Depth Blur** (`depth_blur_filter`), fake depth of field, see [Depth Blur](#depth-blur-macos), and **Depth Key** (`depth_key_filter`), background removal without a green screen, see [Depth Key](#depth-key-macos). A third, **Person Key** (`person_key_filter`), removes the background around a person with a person matting model instead of depth, and follows you much more closely, see [Person Key](#person-key-macos).
 
 Status: prelaunch. See [Verification](#verification).
 
@@ -58,6 +58,14 @@ tools/fetch-stable-model.sh
 ```
 
 It needs Python 3.9 to 3.12. The first run makes a virtual environment with torch and coremltools in `models/.venv-stable` (about 1 GB); set `PY=/path/to/python` to use one you already have (packages in `tools/depth-quality/requirements-stable.txt`). The next build bundles the result. Without it the build still works and Stable shows greyed out as "not in this build".
+
+The **Person Key** model (RobustVideoMatting MobileNetV3, GPL-3.0) is built the same way: this script downloads the official v1.0.0 weights and the pinned source from the authors' GitHub, checks both by SHA-256, and converts them on your Mac to a 512 x 288 Core ML model (under a minute, same Python packages and virtual environment as Stable). Nothing converted is hosted by us:
+
+```sh
+tools/fetch-person-model.sh
+```
+
+Without it the build still works, and Person Key (and Depth Blur's "Keep the person sharp") pass the picture through and say why.
 
 ## How each Blur target works
 
@@ -129,6 +137,7 @@ Blurs what is near or far, like a shallow depth of field, from a depth map that 
 | Smoothing | Steadies depth over time against flicker; big changes still follow quickly. Set in time, so it settles as fast with a slower model. |
 | Depth model | Standard (default) or Stable. See [Depth model](#depth-model-standard-or-stable). |
 | Run the model on | Neural Engine (default), GPU or Automatic. Standard only: Stable always runs on the GPU, so the choice is hidden. |
+| Keep the person sharp | Off by default. Runs the Person Key's person model too (shared with a Person Key on the same source) and keeps everything it cuts out sharp, outline included. Depth then only shapes the blur behind you. |
 
 How it works:
 
@@ -137,6 +146,7 @@ How it works:
 - Depth is relative, so each depth map is stretched between its 2nd and 98th percentile, and those move slowly. Focus percentages are of that range, not of metres.
 - The depth map is upsampled with the full resolution picture as a guide (joint bilateral), so depth edges follow outlines instead of the model's coarse grid.
 - The blur gathers a disc of each pixel's own radius at half resolution (or smaller for big blurs). A sharp subject never smears into the blurred background behind it.
+- With Keep the person sharp, the person matte (refined to full resolution as in the Person Key, with its default subject lock) sets the blur radius to 0 on the person, both where the blur is gathered and in the final mix. The person's outline then follows the matte, which trails the picture by about 2 frames instead of 3 or more, and the edge no longer blurs into the room right behind you. Two models share the Neural Engine, so depth itself gets a little slower (about 25 to 40 ms per depth map instead of 23 to 29 on an M4).
 
 Measured on an Apple M4 (`tools/depth-bench/run.sh`), 518 x 392, mean of 50 frames: Neural Engine 23.0 ms, all compute units 23.7 ms, GPU 43.9 ms, CPU only 53.4 ms. The first load on a Mac compiles the model for the Neural Engine, which takes about 6 seconds; later loads take well under a second. Until it is loaded the filter passes the picture through.
 
@@ -178,6 +188,61 @@ Depth Key limits (first pass):
 - The edge follows the model's 518 x 392 grid, refined only within about one depth texel. Hair and fine detail come out soft or cut. A light Shrink / grow with some Softness hides most of it.
 - The matte lags fast movement by a few frames (the readback ring plus the model time), so a quick hand can clip at its leading edge.
 
+## Person Key (macOS)
+
+Removes the background around a person without a green screen, like Depth Key, but from a person matting model, [RobustVideoMatting](https://github.com/PeterL1n/RobustVideoMatting) MobileNetV3 (GPL-3.0), instead of depth. It knows what a person is, so it does not keep the desk or the wall you lean on, and it follows you about 2 frames (67 ms at 30 fps) behind the picture, where Depth Key trails by 3 or more. The output is premultiplied with real alpha, as in Depth Key. Needs `tools/fetch-person-model.sh` (see [Build from source](#build-from-source-on-macos)).
+
+| Setting | What it does |
+| --- | --- |
+| View | Result, Matte (kept white, removed black) or Overlay (the picture with the removed part darkened in red). |
+| Keep only the person | On by default. Keeps the parts of the cutout that belong to you and drops stray bits the model takes for a person: a curtain, a drawer front, a chair back, a poster. Uses Apple's built in face and body detection (Vision); nothing is downloaded. |
+| Fade out what is away from you | Inside Keep only the person, on by default. Follows your head, shoulders, body and arms and fades the cutout out away from them. |
+| Room around you | How much space around you stays in, 25% to 300% (default 100%). Raise it if a hand or a held object gets cut off; lower it to drop more of what is right next to you. |
+| Safety box | Off by default. A power window shape (rectangle or ellipse, center, size, rotation, roundness, inner and outer feather, the same as Power Blur's): anything outside it is always removed. A backstop for a spot the cutout keeps picking up. |
+| Move with me | Inside Safety box, off by default. The box moves as you move, keeping the place you set it up in relative to you. |
+| Softness | Feathers the edge over this many pixels (0 to 32, default 1.5). |
+| Shrink / grow | Moves the edge in (positive) or out (negative) by this many pixels. |
+| Edge refine | How closely the edge follows outlines in the picture instead of the model's coarse cutout (default 100%). |
+| Faster edges | Off by default. Fits the edge on the frame the cutout was made from and moves it onto the current picture: about 1.2 frames behind instead of 2, but an edge moving fast can look see-through. |
+
+How it works:
+
+- The model runs on its own thread on a 512 x 288 copy of the frame, read back one frame later as for depth: 3 to 5 ms per matte on the Neural Engine of an M4 (wherever Core ML picks on a Mac without one). It is recurrent (it remembers the last frames), and starts a new sequence on a scene cut (a big change in a small thumbnail between frames) or after a 2 second pause.
+- The matte is refined to full resolution with a colour guided filter (He, Sun and Tang, the fast version): fit at 512 x 288 on the small frame, applied to the full picture, in sRGB encoded colour. A colour guide, not grey, keeps a dark cap apart from a dark room.
+- Keep only the person runs on the small matte on the model's thread (`src/subject-lock.c`), about 1 ms:
+  - The person tracker (Vision upper body boxes, faces and body pose, about 8 ms, on its own thread beside the model) finds the main person: the biggest, and the same one as before when it is still there. Around them it draws a soft zone over head, shoulders, torso and arms, widening below the shoulders and open to the bottom of the frame, and the matte fades out away from it. The tracker runs a frame or two behind the matte, so the zone leaves room for that. When nobody is found (turned away, covered) the zone holds for half a second, then relaxes to the whole frame over 1.5 seconds.
+  - The matte is split into connected regions. A region stays when it holds the person's face, chest or a pose joint, or for about a second when it was kept before and sits in the zone (a hand the pose missed). Without the tracker the biggest region stays. Islands go. Kept regions keep a few pixels around them, so their soft edges stay.
+  - No popping: matte that was already there and is newly kept (something touching you) fades in over a few frames, and anything dropped fades out the same way. Matte that is new this frame (your own edge moving) is kept at once, so the lock adds no lag: measured 2.0 frames behind with it and without it.
+- Shrink / grow and Softness work as in Depth Key.
+
+Measured on an Apple M4, OpenGL, through libobs (`tools/depth-e2e/run.sh ... person lag`, a 1280 x 720 sequence of a person sliding left and right at 360 px a second, then a cut to the mirror image; `tools/person-seg/measure.py`):
+
+| Setup | Behind while moving | Frames to recover from a cut (50%, 90%) |
+| --- | --- | --- |
+| Person Key, defaults | 2.0 frames | 2, 2 |
+| Person Key, Keep only the person off | 2.0 frames | 2 to 3, 2 to 3 |
+| Person Key, Faster edges | 0.8 to 1.6 frames | 2 to 3, 2 to 3 |
+| Depth Key, defaults | 3.1 to 4.0 frames | 3 to 5, 3 to 5 |
+
+Ranges are over three to four runs; Depth Key varies with how busy the Neural Engine is. Render thread time per frame stayed under 6 ms in the final runs (median about 1 ms), and under 25 ms in every run, including while Depth Blur's person option loaded and dropped the person model every second.
+
+Containment (`tools/depth-e2e/run.sh ... person contain`, a `tools/person-seg/make_contain_seq.py` sequence: you hold still while a smaller copy of your head and shoulders, then a tall patch of your own skin and shirt texture, slides in from the side until it touches you, holds, and slides away; `tools/person-seg/contain-measure.py`). Matte on the distractor while it is away from you, and on you:
+
+| Setup | Lookalike, away | Patch, away | You (1 is whole) |
+| --- | --- | --- | --- |
+| Keep only the person off | 0.83 | 0.11 | 1.00 |
+| Keep only the person, no zone | 0.02 to 0.03 | 0.00 | 1.00 |
+| Defaults | 0.02 to 0.03 | 0.00 | 1.00 |
+
+Person Key limits (first pass):
+
+- Something that touches you and sits inside the zone joins you: in the test the lookalike, pressed against your head, is kept while it touches (0.62 to 0.68) and fades out about a second after it moves off. The Safety box can cut such a spot for good.
+- The main person is the biggest one Vision finds. A second person who is bigger, or nearer, takes over, and only one person is kept.
+- The edge follows the guided filter's 512 x 288 fit: fine hair comes out soft, and a background close to your colour (dark cap against a dark room) can leave a faint rim. A little Shrink / grow hides it.
+- Depth is not used to drop things far behind you. The depth model would add its own 3 or more frames of lag and a second model on the Neural Engine, which is the opposite of what the Person Key is for.
+- Faster edges makes a fast moving edge see-through for a frame or two, which is why it is off.
+- macOS only (Core ML and Vision).
+
 ## Depth model: Standard or Stable
 
 Both depth filters can use either model, so you can compare them live on your own camera.
@@ -212,6 +277,8 @@ Stable uses more memory: about 80 MB of temporal caches plus up to about 110 MB 
 ## Sharing the depth model
 
 Depth filters on the same source join one depth worker per source, Depth model and Run the model on setting. The model runs once per frame; each filter keeps its own smoothing, auto focus or cutoff tracking, and output, worked out from that one result. Only the first filter to draw each video frame reads the frame back for the model; the others reuse its depth. The settings status line says when a model is shared.
+
+The person model is shared the same way: a Person Key and Depth Blur's Keep the person sharp on one source run it once, each with its own subject lock.
 
 Filters on different sources, or with a different Depth model or Run the model on, each get their own model. Two models compete for the Neural Engine: measured on an Apple M4, one model takes 23 to 29 ms per depth map, and two running at once take 42 to 48 ms each.
 
@@ -260,6 +327,7 @@ What has been checked so far, on macOS arm64:
 - **Depth Key:** `tools/depth-e2e/run.sh <plugin> <image> <out> key [sequence]` keys a still (each view, Manual cutoff, Shrink / grow and Edge refine variants), puts it in a scene over a colour layer to check the alpha composites in OBS, times it against Depth Blur and with both on one source, and plays a frame sequence (`tools/depth-quality/make_seq.py`) through it at 30 fps, saving every keyed frame. Not yet tried in the OBS app.
 - **Depth lag:** `tools/depth-e2e/run.sh <plugin> <image> <out> lag <sequence>` plays a `tools/depth-quality/make_lag_seq.py` sequence (a cutout that moves, stops, moves back, then a cut to the mirror image) through Depth Blur's Depth map view on each model, with and without smoothing, and prints the plugin's timing log; `tools/depth-e2e/lag-measure.py <sequence> <out>` turns it into lag while moving, settling after a stop, and the step response to the cut. Not yet tried in the OBS app.
 - **Depth model choice:** `tools/depth-e2e/run.sh <plugin> <image> <out> models <sequence>` plays a moving sequence through Depth Blur's Depth map view on Standard, on Stable, while switching between them, and with the filter off as a control, then times a still on each model; `tools/depth-e2e/model-compare.py <sequence> <out>` turns that into flicker, lag after each switch and render thread times, and the test prints each model load and switch with the frame it happened on. `E2E_MODEL=stable` runs the Depth Blur and Depth Key tests on Stable. Not yet tried in the OBS app.
+- **Person Key:** `tools/depth-e2e/run.sh <plugin> <image> <out> person still` keys a still with each view and with the lock off, Faster edges, Edge refine off and a safety box, and renders Depth Blur with and without Keep the person sharp. `... person lag <sequence>` plays a `tools/person-seg/make_person_seq.py` sequence through the Person Key (lock on, off, regions only, Faster edges) and Depth Key, keeps every matte, prints render thread times, and switches Depth Blur's person option on and off every second while playing; `tools/person-seg/measure.py <sequence> <out>/<setup> ...` gives lag, cut recovery and flicker. `... person contain <sequence>` plays a `tools/person-seg/make_contain_seq.py` sequence with the lock off and on; `tools/person-seg/contain-measure.py <sequence> <out>/<setup> ... --sheet sheet.png` scores leakage and coverage and saves a contact sheet. Not yet tried in the OBS app.
 - **Not yet checked:** the Windows build.
 
 ## Layout
@@ -267,24 +335,31 @@ What has been checked so far, on macOS arm64:
 ```
 CMakeLists.txt            build, packaging (.plugin bundle on macOS)
 cmake/obsconfig.h.in      stand-in for the header an OBS build generates
-src/plugin-main.c         module entry, registers the filter
+src/plugin-main.c         module entry, registers the filters
 src/power-blur-filter.c   the filter: settings, properties, render passes
 src/scene-items.c/.h      Layers below: draws scene items like libobs does
 src/live-state.c/.h       knows when OBS is streaming, recording or similar
 data/effects/power-blur.effect   shaders (down, up, Gaussian, directional, composite, outline)
-data/effects/depth.effect        Depth Blur and Depth Key shaders (prep, blur radius, gather, matte, key)
+data/effects/power-window.inc    power window shape, shared by Power Blur and the Person Key's safety box
+data/effects/depth.effect        Depth Blur, Depth Key and Person Key shaders (prep, blur radius, gather, matte, key, guided filter)
 src/depth-blur-filter.c   Depth Blur: settings, render passes
 src/depth-key-filter.c    Depth Key: settings, render passes
+src/person-key-filter.c   Person Key: settings, render passes
+src/person-matte.c/.h     colour guided filter from the small person matte to full resolution
+src/subject-lock.c/.h     keeps the person matte on the main person: zone and connected regions
+src/person-track.m/.h     Apple Vision person tracker with a plain C interface
+src/power-window.c/.h     power window settings, properties and shader parameters
 src/depth-input.c/.h      render thread side of depth: readback ring, depth upload
 src/depth-share.c/.h      one depth worker per source, shared by depth filters; model choice
 src/depth-worker.c/.h     runs the model on its own thread
 src/depth-post.c/.h       range normalizing, smoothing over time, auto focus
-src/depth-model.m/.h      Core ML wrapper with a plain C interface
-models/                   the depth models, from tools/fetch-depth-model.sh and tools/fetch-stable-model.sh (not in git)
+src/depth-model.m/.h      Core ML wrapper with a plain C interface (depth and the recurrent person matte)
+models/                   the models, from tools/fetch-depth-model.sh, fetch-stable-model.sh and fetch-person-model.sh (not in git)
 data/locale/en-US.ini     all interface text
 tools/effect-check/       shader check without OBS
 tools/depth-bench/        depth model latency on this Mac
-tools/depth-e2e/          headless Depth Blur and Depth Key tests through libobs, model comparison
+tools/depth-e2e/          headless Depth Blur, Depth Key and Person Key tests through libobs, model comparison
+tools/person-seg/         person cutout bench, model export, lag and containment sequences and scoring
 tools/depth-quality/      depth model flicker and edge checks, model conversion
 preview/                  interface preview (separate work)
 ```

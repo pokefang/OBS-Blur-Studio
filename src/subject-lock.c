@@ -78,6 +78,8 @@ void pb_lock_init(struct pb_subject_lock *l, uint32_t width, uint32_t height)
 	l->parent = alloc((n + 1) * sizeof(int32_t));
 	l->area = alloc((n + 1) * sizeof(int32_t));
 	l->support_sum = alloc((n + 1) * sizeof(float));
+	l->keep_sum = alloc((n + 1) * sizeof(float));
+	l->keep_hits = alloc((n + 1) * sizeof(int32_t));
 	l->zone_sum = alloc((n + 1) * sizeof(float));
 	l->region_support = alloc((n + 1) * sizeof(float));
 	l->kept = alloc(n + 1);
@@ -98,6 +100,8 @@ void pb_lock_free(struct pb_subject_lock *l)
 	free(l->parent);
 	free(l->area);
 	free(l->support_sum);
+	free(l->keep_sum);
+	free(l->keep_hits);
 	free(l->zone_sum);
 	free(l->region_support);
 	free(l->kept);
@@ -572,6 +576,8 @@ void pb_lock_process(struct pb_subject_lock *l, float *alpha, const struct pb_lo
 	const int32_t top = label_regions(l);
 	memset(l->area, 0, (size_t)(top + 1) * sizeof(int32_t));
 	memset(l->support_sum, 0, (size_t)(top + 1) * sizeof(float));
+	memset(l->keep_sum, 0, (size_t)(top + 1) * sizeof(float));
+	memset(l->keep_hits, 0, (size_t)(top + 1) * sizeof(int32_t));
 	memset(l->zone_sum, 0, (size_t)(top + 1) * sizeof(float));
 	memset(l->kept, 0, (size_t)(top + 1));
 	for (size_t i = 0; i < n; i++) {
@@ -580,8 +586,13 @@ void pb_lock_process(struct pb_subject_lock *l, float *alpha, const struct pb_lo
 			continue;
 		l->area[lab]++;
 		l->zone_sum[lab] += l->zone[i];
-		if (l->primed)
+		if (l->primed) {
 			l->support_sum[lab] += l->support[i];
+			if (l->keep[i] > 0.05f) {
+				l->keep_sum[lab] += l->keep[i];
+				l->keep_hits[lab]++;
+			}
+		}
 	}
 	/* What each region carries over: the mean support it had, fading. */
 	const float fade = expf(-seconds / STAY_TAU);
@@ -651,6 +662,19 @@ void pb_lock_process(struct pb_subject_lock *l, float *alpha, const struct pb_lo
 				l->keep[i] = l->prev_alpha[i] < SEEN_LEVEL ? t : k + (t - k) * in;
 			else
 				l->keep[i] = k + (t - k) * out;
+		}
+		/* A dropped region fades as a whole from the weight it had,
+		 * so one that moves off does not vanish where it moves to. */
+		for (int32_t lab = 1; lab <= top; lab++) {
+			float fade_to = -1.0f; /* kept: leave it */
+			if (!l->kept[lab] && l->keep_hits[lab])
+				fade_to = l->keep_sum[lab] / (float)l->keep_hits[lab] * (1.0f - out);
+			l->region_support[lab] = fade_to;
+		}
+		for (size_t i = 0; i < n; i++) {
+			const int32_t lab = l->labels[i];
+			if (lab && l->region_support[lab] >= 0.0f)
+				l->keep[i] = fmaxf(l->keep[i], l->region_support[lab]);
 		}
 	}
 	memcpy(l->prev_alpha, alpha, n * sizeof(float));

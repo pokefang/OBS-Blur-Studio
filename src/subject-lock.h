@@ -30,8 +30,8 @@
  *   biggest region stays. Islands go. Kept regions keep their soft edges.
  *
  *   No popping: matte that was already there and is newly kept (something
- *   that joins the person) fades in, and matte that is dropped fades out,
- *   each over a few frames. Matte that is new this frame (the person's own
+ *   that joins the person) fades in, and a region that is dropped fades out
+ *   as a whole, even while it moves, each over a few frames. Matte that is new this frame (the person's own
  *   edge moving) is kept at once, so the lock adds no lag.
  */
 
@@ -66,6 +66,8 @@ struct pb_subject_lock {
 	int32_t *parent;
 	int32_t *area;
 	float *support_sum; /* per region: support it had last frame */
+	float *keep_sum;    /* per region: keep weight it had last frame, */
+	int32_t *keep_hits; /* over this many pixels that had some */
 	float *zone_sum;    /* per region: zone weight */
 	float *region_support;
 	uint8_t *kept;

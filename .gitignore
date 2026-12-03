@@ -1,5 +1,19 @@
+# Build folders
 /build/
+/build-*/
 /build_*/
-.DS_Store
+
+# The converted person model and its Python environment (tools/fetch-person-model.sh)
 /models/
+
+# Python
 __pycache__/
+*.pyc
+.venv/
+venv/
+
+# Test output
+/test-out/
+
+# macOS
+.DS_Store

@@ -9,7 +9,7 @@
  */
 
 /*
- * The render thread side of the person model, for the Person Key:
+ * The render thread side of the person model, for the Power Key:
  *   - joins the model worker for the filter's source and model
  *     (depth-share.c); on a change of model or compute units it keeps the
  *     old worker until the new one has loaded and made two mattes, so the

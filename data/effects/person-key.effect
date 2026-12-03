@@ -1,4 +1,4 @@
-// Person Key shaders for OBS Studio: the model input, a person matte
+// Power Key shaders for OBS Studio: the model input, a person matte
 // refined with a colour guided filter, and the key itself (shrink / grow,
 // softness and the views).
 //

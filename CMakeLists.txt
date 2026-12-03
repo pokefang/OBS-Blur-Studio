@@ -19,7 +19,7 @@ add_library(${PROJECT_NAME} MODULE
 target_compile_definitions(${PROJECT_NAME} PRIVATE PLUGIN_VERSION="${PROJECT_VERSION}")
 
 # ---------------------------------------------------------------------------
-# Person Key (macOS): the person model through Core ML.
+# Power Key (macOS): the person model through Core ML.
 #
 # The model is not in git. tools/fetch-person-model.sh converts the person
 # model (RobustVideoMatting) into models/, and the build compiles it to
@@ -79,10 +79,10 @@ if(APPLE)
       COMMENT "Bundling the model ${name}")
   endfunction()
 
-  # Person: RobustVideoMatting MobileNetV3 (GPL-3.0). Without it Person Key
+  # Person: RobustVideoMatting MobileNetV3 (GPL-3.0). Without it Power Key
   # loads, passes the picture through and says why.
   bundle_model(RobustVideoMattingMNV3F16 WARNING
-    "Person model not found in models/. Run tools/fetch-person-model.sh to build it, or Person Key "
+    "Person model not found in models/. Run tools/fetch-person-model.sh to build it, or Power Key "
     "passes the picture through.")
 endif()
 

@@ -25,7 +25,7 @@ uniform float sigma;
 uniform int gauss_taps;
 
 // Power window shape (frame_size, mask_*, feather_*), shared with the
-// Person Key's safety box.
+// Power Key's safety box.
 #include "power-window.inc"
 uniform int mask_mode;         // 0 off (full frame), 1 inside, 2 outside
 

@@ -36,7 +36,7 @@ bool obs_module_load(void)
 {
 	obs_register_source(&power_blur_filter);
 #ifdef __APPLE__
-	/* Person Key runs its model through Core ML, so it is macOS only. */
+	/* Power Key runs its model through Core ML, so it is macOS only. */
 	obs_register_source(&person_key_filter);
 #endif
 	pb_live_state_init();

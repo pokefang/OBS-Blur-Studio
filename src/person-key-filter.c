@@ -9,7 +9,7 @@
  */
 
 /*
- * Person Key: removes the background around a person without a green
+ * Power Key: removes the background around a person without a green
  * screen, with a person matting model (RobustVideoMatting). It follows
  * the person about two frames behind. The output is premultiplied with
  * real alpha.
@@ -521,6 +521,10 @@ static void pk_defaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, S_ALIGN_FRAMES, 0);
 }
 
+/* Shown as "Power Key" (it was called Person Key). The id, the setting keys
+ * and the locale keys keep their person_key / PersonKey names on purpose:
+ * OBS saves filters by id and settings by key, so renaming them would make
+ * scenes saved with earlier versions lose the filter or its settings. */
 struct obs_source_info person_key_filter = {
 	.id = "person_key_filter",
 	.type = OBS_SOURCE_TYPE_FILTER,

@@ -10,7 +10,7 @@
 
 /*
  * One model worker per source, model and compute units, shared by every
- * Person Key on that source, so two of them on one camera run the model
+ * Power Key on that source, so two of them on one camera run the model
  * once per frame instead of twice.
  *
  * The model choice sits here too: each pb_depth_model_id is a file name in
@@ -28,7 +28,7 @@ extern "C" {
 
 enum pb_depth_model_id {
 	/* 0 and 1 were the depth models, now removed. */
-	PB_MODEL_PERSON = 2, /* Person Key: RobustVideoMatting MobileNetV3, a matte, fp16 */
+	PB_MODEL_PERSON = 2, /* Power Key: RobustVideoMatting MobileNetV3, a matte, fp16 */
 };
 
 /* True when the model's compiled file is in the plugin's data. The person

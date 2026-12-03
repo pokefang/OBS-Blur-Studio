@@ -1,4 +1,4 @@
-# Scores Person Key mattes on a make_contain_seq.py sequence.
+# Scores Power Key mattes on a make_contain_seq.py sequence.
 #   python contain-measure.py seqdir resdir [resdir ...] [--sheet out.png]
 # --sheet also saves a contact sheet: for each distractor, a frame with it
 # far off, touching the person and moving away, then each run's matte.

@@ -2,7 +2,7 @@
 #   python export_rvm.py rvm_repo_dir rvm_mobilenetv3.pth W H ratio out.mlpackage
 # ratio < 1: full size in, RVM's own deep guided filter, full size alpha out.
 # ratio = 1: W x H in and out, no refiner (for a low res model whose alpha we
-# refine ourselves; what Person Key uses, at 512x288). Outputs only pha
+# refine ourselves; what Power Key uses, at 512x288). Outputs only pha
 # (0..255 grayscale) and the four recurrent states.
 #
 # RVM is GPL-3.0. Its own export script stamps "Apache License 2.0" into the

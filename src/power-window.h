@@ -9,7 +9,7 @@
  */
 
 /*
- * The power window shape, shared by Power Blur and the Person Key's safety
+ * The power window shape, shared by Power Blur and the Power Key's safety
  * box: its settings, its properties and its shader parameters
  * (data/effects/power-window.inc). Sizes are percent of the frame, the
  * feather percent of the shorter side, rotation in degrees.

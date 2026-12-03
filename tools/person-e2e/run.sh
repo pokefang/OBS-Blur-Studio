@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the Person Key through libobs without the OBS app.
+# Runs the Power Key through libobs without the OBS app.
 #
 #   tools/person-e2e/run.sh /path/to/build/obs-power-blur.plugin image.png out_dir load|still|lag|contain|align [seq_dir]
 #

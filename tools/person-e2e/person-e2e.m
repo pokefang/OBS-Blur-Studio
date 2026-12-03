@@ -1,5 +1,5 @@
 /*
- * Headless tests of the Person Key, without the OBS app.
+ * Headless tests of the Power Key, without the OBS app.
  *
  *   tools/person-e2e/run.sh build/obs-power-blur.plugin image.png out_dir load
  *   tools/person-e2e/run.sh build/obs-power-blur.plugin image.png out_dir still
@@ -28,11 +28,11 @@
  *
  * contain: a tools/person-seg/make_contain_seq.py folder (the person still,
  *   a distractor off to the side moving in and away). Plays it through the
- *   Person Key with the subject lock on and off (and the safety box), and
+ *   Power Key with the subject lock on and off (and the safety box), and
  *   keeps every matte as above; tools/person-seg/contain-measure.py scores
  *   them and, with --sheet, saves a contact sheet PNG.
  *
-  * align: the same kind of sequence as lag, through the Person Key's Result
+  * align: the same kind of sequence as lag, through the Power Key's Result
  *   view with and without "Line up video with the cutout". Every frame is kept as RGBA at
  *   640x360 in <setup>/rgba_640x360.u8; tools/person-seg/align-measure.py
  *   finds which input frame each output picture is (the delay) and how far
@@ -93,12 +93,12 @@ static int run_still(const char *image, const char *out)
 	frame_init(&fr, obs_source_get_width(src), obs_source_get_height(src));
 
 	obs_data_t *fs = obs_data_create();
-	obs_source_t *key = obs_source_create("person_key_filter", "person key", fs, NULL);
+	obs_source_t *key = obs_source_create("person_key_filter", "power key", fs, NULL);
 	obs_source_filter_add(src, key);
 	printf("person model running after %.1f s\n", wait_matte(&fr, src, key, 600.0));
 	render_for(&fr, src, 1.5);
-	print_status("person key", key);
-	print_cost("person key", measure(&fr, src, 60));
+	print_status("power key", key);
+	print_cost("power key", measure(&fr, src, 60));
 
 	save_view(&fr, src, key, fs, out, "person-result.png");
 	obs_data_set_int(fs, "view", 1);

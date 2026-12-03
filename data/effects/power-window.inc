@@ -1,5 +1,5 @@
 // Power window shape, shared by Power Blur (power-blur.effect) and the
-// Power Key's safety box (person-key.effect): a rectangle with rounded corners
+// Power Key's safety box (power-key.effect): a rectangle with rounded corners
 // or an ellipse, rotated, with Resolve style inner and outer feather. All
 // lengths in output pixels. Set by src/power-window.c.
 

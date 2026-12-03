@@ -387,19 +387,19 @@ static const char *units_name(enum pb_compute_units units)
 void pb_model_status_text(char *buf, size_t size, const struct pb_model_status *st)
 {
 	if (st->model_missing)
-		snprintf(buf, size, "%s", obs_module_text("PersonKey.Status.Missing"));
+		snprintf(buf, size, "%s", obs_module_text("PowerKey.Status.Missing"));
 	else if (st->state == PB_MODEL_FAILED)
-		snprintf(buf, size, "%s", obs_module_text("PersonKey.Status.Failed"));
+		snprintf(buf, size, "%s", obs_module_text("PowerKey.Status.Failed"));
 	else if (st->state == PB_MODEL_LOADING)
-		snprintf(buf, size, "%s", obs_module_text("PersonKey.Status.Loading"));
+		snprintf(buf, size, "%s", obs_module_text("PowerKey.Status.Loading"));
 	else if (st->ms > 0.0f)
-		snprintf(buf, size, obs_module_text("PersonKey.Status.Running"), units_name(st->units), st->ms,
+		snprintf(buf, size, obs_module_text("PowerKey.Status.Running"), units_name(st->units), st->ms,
 			 st->behind_ms);
 	else
-		snprintf(buf, size, obs_module_text("PersonKey.Status.Ready"), units_name(st->units));
+		snprintf(buf, size, obs_module_text("PowerKey.Status.Ready"), units_name(st->units));
 	if (st->users > 1) {
 		const size_t used = strlen(buf);
-		snprintf(buf + used, size - used, " %s", obs_module_text("PersonKey.Status.Shared"));
+		snprintf(buf + used, size - used, " %s", obs_module_text("PowerKey.Status.Shared"));
 	}
 }
 

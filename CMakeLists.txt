@@ -39,11 +39,11 @@ if(APPLE)
     src/model-share.h
     src/model-worker.c
     src/model-worker.h
-    src/person-key-filter.c
     src/person-matte.c
     src/person-matte.h
     src/person-track.h
     src/person-track.m
+    src/power-key-filter.c
     src/subject-lock.c
     src/subject-lock.h)
   set_source_files_properties(src/matte-model.m src/person-track.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")

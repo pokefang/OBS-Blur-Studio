@@ -63,7 +63,7 @@ enum view_mode {
 	VIEW_OVERLAY = 2,
 };
 
-struct person_key {
+struct power_key {
 	obs_source_t *context;
 	gs_effect_t *effect;
 
@@ -114,7 +114,7 @@ struct pass_params {
 
 /* libobs clears every effect parameter when a technique ends, so each pass
  * sets all of them right before it runs. */
-static void set_params(struct person_key *f, const struct pass_params *pp)
+static void set_params(struct power_key *f, const struct pass_params *pp)
 {
 	gs_effect_set_texture_srgb(f->p_image, pp->image);
 	/* Never the image as a stand in: a texture bound twice is sampled with
@@ -127,7 +127,7 @@ static void set_params(struct person_key *f, const struct pass_params *pp)
 	gs_effect_set_int(f->p_view_mode, (int)f->view);
 }
 
-static gs_texture_t *run_pass(struct person_key *f, gs_texrender_t *tr, uint32_t cx, uint32_t cy, const char *tech,
+static gs_texture_t *run_pass(struct power_key *f, gs_texrender_t *tr, uint32_t cx, uint32_t cy, const char *tech,
 			      const struct pass_params *pp)
 {
 	gs_texrender_reset(tr);
@@ -150,7 +150,7 @@ static gs_texture_t *run_pass(struct person_key *f, gs_texrender_t *tr, uint32_t
 	return gs_texrender_get_texture(tr);
 }
 
-static void ensure_texrenders(struct person_key *f, enum gs_color_format format)
+static void ensure_texrenders(struct power_key *f, enum gs_color_format format)
 {
 	if (!f->blur_tr[0]) {
 		f->blur_tr[0] = gs_texrender_create(GS_R16F, GS_ZS_NONE);
@@ -175,7 +175,7 @@ static const enum gs_color_space supported_spaces[] = {
 static const char *pk_get_name(void *type_data)
 {
 	UNUSED_PARAMETER(type_data);
-	return T_("PersonKey");
+	return T_("PowerKey");
 }
 
 static bool same_window(const struct pb_window *a, const struct pb_window *b)
@@ -185,7 +185,7 @@ static bool same_window(const struct pb_window *a, const struct pb_window *b)
 
 static void pk_update(void *data, obs_data_t *settings)
 {
-	struct person_key *f = data;
+	struct power_key *f = data;
 
 	f->view = (enum view_mode)obs_data_get_int(settings, S_VIEW);
 	f->lock.lock = obs_data_get_bool(settings, S_LOCK);
@@ -223,7 +223,7 @@ static void pk_update(void *data, obs_data_t *settings)
 
 static void pk_destroy(void *data)
 {
-	struct person_key *f = data;
+	struct power_key *f = data;
 
 	if (f->person.effect)
 		pb_model_input_free(&f->person);
@@ -242,10 +242,10 @@ static void pk_destroy(void *data)
 
 static void *pk_create(obs_data_t *settings, obs_source_t *context)
 {
-	struct person_key *f = bzalloc(sizeof(*f));
+	struct power_key *f = bzalloc(sizeof(*f));
 	f->context = context;
 
-	char *path = obs_module_file("effects/person-key.effect");
+	char *path = obs_module_file("effects/power-key.effect");
 	char *errors = NULL;
 
 	obs_enter_graphics();
@@ -297,7 +297,7 @@ static void draw_plain(gs_texture_t *tex, uint32_t w, uint32_t h)
 }
 
 /* Where the safety box sits this frame, in percent from its set place. */
-static void follow_box(struct person_key *f)
+static void follow_box(struct power_key *f)
 {
 	if (!f->box_follow) {
 		f->box_dx = f->box_dy = 0.0f;
@@ -317,7 +317,7 @@ static void follow_box(struct person_key *f)
 static void pk_render(void *data, gs_effect_t *effect)
 {
 	UNUSED_PARAMETER(effect);
-	struct person_key *f = data;
+	struct power_key *f = data;
 
 	obs_source_t *target = obs_filter_get_target(f->context);
 	obs_source_t *parent = obs_filter_get_parent(f->context);
@@ -417,7 +417,7 @@ static enum gs_color_space pk_get_color_space(void *data, size_t count, const en
 {
 	UNUSED_PARAMETER(count);
 	UNUSED_PARAMETER(preferred_spaces);
-	struct person_key *f = data;
+	struct power_key *f = data;
 
 	obs_source_t *target = obs_filter_get_target(f->context);
 	if (!target)
@@ -461,7 +461,7 @@ static bool refresh_visibility(obs_properties_t *props, obs_property_t *p, obs_d
 static bool reset_edges_clicked(obs_properties_t *props, obs_property_t *p, void *data)
 {
 	UNUSED_PARAMETER(p);
-	struct person_key *f = data;
+	struct power_key *f = data;
 	if (!f)
 		return false;
 	obs_data_t *settings = obs_source_get_settings(f->context);
@@ -477,7 +477,7 @@ static bool reset_edges_clicked(obs_properties_t *props, obs_property_t *p, void
 
 static obs_properties_t *pk_properties(void *data)
 {
-	struct person_key *f = data;
+	struct power_key *f = data;
 	obs_properties_t *props = obs_properties_create();
 	obs_property_t *p;
 
@@ -491,50 +491,50 @@ static obs_properties_t *pk_properties(void *data)
 	obs_property_text_set_info_type(p, st.state == PB_MODEL_FAILED || st.model_missing ? OBS_TEXT_INFO_ERROR
 											     : OBS_TEXT_INFO_NORMAL);
 
-	p = obs_properties_add_list(props, S_VIEW, T_("PersonKey.View"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
-	obs_property_list_add_int(p, T_("PersonKey.View.Result"), VIEW_RESULT);
-	obs_property_list_add_int(p, T_("PersonKey.View.Matte"), VIEW_MATTE);
-	obs_property_list_add_int(p, T_("PersonKey.View.Overlay"), VIEW_OVERLAY);
-	obs_property_set_long_description(p, T_("PersonKey.View.Description"));
+	p = obs_properties_add_list(props, S_VIEW, T_("PowerKey.View"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(p, T_("PowerKey.View.Result"), VIEW_RESULT);
+	obs_property_list_add_int(p, T_("PowerKey.View.Matte"), VIEW_MATTE);
+	obs_property_list_add_int(p, T_("PowerKey.View.Overlay"), VIEW_OVERLAY);
+	obs_property_set_long_description(p, T_("PowerKey.View.Description"));
 
 	/* The edge, which most setups touch. */
-	p = obs_properties_add_float_slider(props, S_SOFTNESS, T_("PersonKey.Softness"), 0.0, 32.0, 0.5);
+	p = obs_properties_add_float_slider(props, S_SOFTNESS, T_("PowerKey.Softness"), 0.0, 32.0, 0.5);
 	obs_property_float_set_suffix(p, " px");
-	obs_property_set_long_description(p, T_("PersonKey.Softness.Description"));
-	p = obs_properties_add_float_slider(props, S_CHOKE, T_("PersonKey.Choke"), -32.0, 32.0, 0.5);
+	obs_property_set_long_description(p, T_("PowerKey.Softness.Description"));
+	p = obs_properties_add_float_slider(props, S_CHOKE, T_("PowerKey.Choke"), -32.0, 32.0, 0.5);
 	obs_property_float_set_suffix(p, " px");
-	obs_property_set_long_description(p, T_("PersonKey.Choke.Description"));
+	obs_property_set_long_description(p, T_("PowerKey.Choke.Description"));
 
 	/* Subject lock, a checkable group, on by default. */
 	obs_properties_t *lock = obs_properties_create();
-	p = obs_properties_add_bool(lock, S_ZONE, T_("PersonKey.Zone"));
-	obs_property_set_long_description(p, T_("PersonKey.Zone.Description"));
+	p = obs_properties_add_bool(lock, S_ZONE, T_("PowerKey.Zone"));
+	obs_property_set_long_description(p, T_("PowerKey.Zone.Description"));
 	obs_property_set_modified_callback(p, refresh_visibility);
-	p = obs_properties_add_float_slider(lock, S_ROOM, T_("PersonKey.Room"), 25.0, 300.0, 5.0);
+	p = obs_properties_add_float_slider(lock, S_ROOM, T_("PowerKey.Room"), 25.0, 300.0, 5.0);
 	obs_property_float_set_suffix(p, "%");
-	obs_property_set_long_description(p, T_("PersonKey.Room.Description"));
-	p = obs_properties_add_group(props, S_LOCK, T_("PersonKey.Lock"), OBS_GROUP_CHECKABLE, lock);
-	obs_property_set_long_description(p, T_("PersonKey.Lock.Description"));
+	obs_property_set_long_description(p, T_("PowerKey.Room.Description"));
+	p = obs_properties_add_group(props, S_LOCK, T_("PowerKey.Lock"), OBS_GROUP_CHECKABLE, lock);
+	obs_property_set_long_description(p, T_("PowerKey.Lock.Description"));
 	obs_property_set_modified_callback(p, refresh_visibility);
 
 	/* Safety box, a checkable group, off by default. */
 	obs_properties_t *box = obs_properties_create();
 	pb_window_add_properties(box);
 	obs_property_set_modified_callback(obs_properties_get(box, PB_S_SHAPE), refresh_visibility);
-	p = obs_properties_add_bool(box, S_BOX_FOLLOW, T_("PersonKey.Box.Follow"));
-	obs_property_set_long_description(p, T_("PersonKey.Box.Follow.Description"));
-	p = obs_properties_add_group(props, S_BOX, T_("PersonKey.Box"), OBS_GROUP_CHECKABLE, box);
-	obs_property_set_long_description(p, T_("PersonKey.Box.Description"));
+	p = obs_properties_add_bool(box, S_BOX_FOLLOW, T_("PowerKey.Box.Follow"));
+	obs_property_set_long_description(p, T_("PowerKey.Box.Follow.Description"));
+	p = obs_properties_add_group(props, S_BOX, T_("PowerKey.Box"), OBS_GROUP_CHECKABLE, box);
+	obs_property_set_long_description(p, T_("PowerKey.Box.Description"));
 	obs_property_set_modified_callback(p, refresh_visibility);
 
 	/* Advanced, a checkable group that only shows or hides what is in it:
 	 * the settings keep working either way. Hold back goes in it too. */
 	obs_properties_t *adv = obs_properties_create();
-	p = obs_properties_add_float_slider(adv, S_EDGE, T_("PersonKey.Edge"), 0.0, 100.0, 1.0);
+	p = obs_properties_add_float_slider(adv, S_EDGE, T_("PowerKey.Edge"), 0.0, 100.0, 1.0);
 	obs_property_float_set_suffix(p, "%");
-	obs_property_set_long_description(p, T_("PersonKey.Edge.Description"));
-	p = obs_properties_add_bool(adv, S_SNAP, T_("PersonKey.Snap"));
-	obs_property_set_long_description(p, T_("PersonKey.Snap.Description"));
+	obs_property_set_long_description(p, T_("PowerKey.Edge.Description"));
+	p = obs_properties_add_bool(adv, S_SNAP, T_("PowerKey.Snap"));
+	obs_property_set_long_description(p, T_("PowerKey.Snap.Description"));
 
 	pb_delay_add_properties(props, adv, f ? &f->delay : NULL, S_ALIGN, S_ALIGN_FRAMES, S_ALIGN_STATUS,
 				refresh_visibility);
@@ -544,8 +544,8 @@ static obs_properties_t *pk_properties(void *data)
 	obs_property_set_long_description(p, T_("Advanced.Description"));
 	obs_property_set_modified_callback(p, refresh_visibility);
 
-	p = obs_properties_add_button2(props, S_RESET_EDGES, T_("PersonKey.ResetEdges"), reset_edges_clicked, f);
-	obs_property_set_long_description(p, T_("PersonKey.ResetEdges.Description"));
+	p = obs_properties_add_button2(props, S_RESET_EDGES, T_("PowerKey.ResetEdges"), reset_edges_clicked, f);
+	obs_property_set_long_description(p, T_("PowerKey.ResetEdges.Description"));
 
 	return props;
 }
@@ -576,11 +576,11 @@ static void pk_defaults(obs_data_t *settings)
 	obs_data_set_default_bool(settings, S_ADVANCED, false);
 }
 
-/* Shown as "Power Key" (it was called Person Key). The id, the setting keys
- * and the locale keys keep their person_key / PersonKey names on purpose:
- * OBS saves filters by id and settings by key, so renaming them would make
+/* Compatibility: shown as "Power Key", but the id stays "person_key_filter"
+ * (its first name was Person Key) and no setting key changes. OBS saves a
+ * filter by its id and its settings by key, so renaming either would make
  * scenes saved with earlier versions lose the filter or its settings. */
-struct obs_source_info person_key_filter = {
+struct obs_source_info power_key_filter = {
 	.id = "person_key_filter",
 	.type = OBS_SOURCE_TYPE_FILTER,
 	.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_SRGB,

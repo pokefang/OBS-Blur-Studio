@@ -10,7 +10,7 @@
 
 /*
  * Turns the person model's small matte into a full resolution one with a
- * colour guided filter (person-key.effect, GfStats to PersonMatte), for
+ * colour guided filter (power-key.effect, GfStats to PersonMatte), for
  * the Power Key.
  *
  * The filter is fit at the model's resolution on the current small frame
@@ -46,7 +46,7 @@ struct pb_person_matte {
 	gs_texrender_t *matte;    /* full resolution, R16F */
 };
 
-/* `effect` is person-key.effect. Graphics context. */
+/* `effect` is power-key.effect. Graphics context. */
 void pb_person_matte_init(struct pb_person_matte *pm, gs_effect_t *effect);
 void pb_person_matte_free(struct pb_person_matte *pm);
 

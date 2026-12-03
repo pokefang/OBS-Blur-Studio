@@ -998,6 +998,9 @@ static void pb_defaults(obs_data_t *settings)
 	obs_data_set_default_bool(settings, S_ADVANCED, false);
 }
 
+/* Compatibility: OBS saves a filter by its id and its settings by key, so
+ * the id "power_blur_filter" and the setting keys never change, or scenes
+ * saved with earlier versions would lose the filter or its settings. */
 struct obs_source_info power_blur_filter = {
 	.id = "power_blur_filter",
 	.type = OBS_SOURCE_TYPE_FILTER,

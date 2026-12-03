@@ -21,8 +21,8 @@
 # The conversion needs Python 3.9 to 3.12 with torch, torchvision and
 # coremltools. The first run makes a virtual environment in
 # models/.venv-stable (about 1 GB, packages from
-# tools/person-model/requirements.txt; the folder keeps its old name so an
-# existing one is reused). To use an existing one instead:
+# tools/person-model/requirements.txt). The folder name is kept from earlier
+# versions, so an existing one is reused. To use a Python you have instead:
 #   PY=/path/to/python tools/fetch-person-model.sh
 # To reuse files you already have (they are still checked):
 #   RVM_WEIGHTS=/path/rvm_mobilenetv3.pth RVM_SRC=/path/RobustVideoMatting

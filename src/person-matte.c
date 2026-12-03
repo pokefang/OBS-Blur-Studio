@@ -15,7 +15,7 @@
 
 /* Guided filter window radius at the model's resolution (512 wide: about
  * 12 px at 1280), and its regularisation for sRGB encoded colour. Tuned on
- * webcam stills (tools/person-seg). */
+ * webcam stills (tools/person-model). */
 #define GF_RADIUS 5.0f
 #define GF_EPS 0.0001f
 

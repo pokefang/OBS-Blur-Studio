@@ -8,7 +8,7 @@
 #
 # Nothing converted is downloaded or uploaded: this script fetches the
 # original source and weights from the RobustVideoMatting authors and
-# converts them locally (tools/person-seg/export_rvm.py).
+# converts them locally (tools/person-model/export_rvm.py).
 #   Source:  github.com/PeterL1n/RobustVideoMatting at b485090 (coreml branch)
 #   Weights: rvm_mobilenetv3.pth from the official v1.0.0 release (15 MB)
 # Both are GPL-3.0, which is why the plugin is GPL-3.0-or-later. Both are
@@ -17,7 +17,7 @@
 # The conversion needs Python 3.9 to 3.12 with torch, torchvision and
 # coremltools. The first run makes a virtual environment in
 # models/.venv-stable (about 1 GB, packages from
-# tools/person-seg/requirements.txt; the folder keeps its old name so an
+# tools/person-model/requirements.txt; the folder keeps its old name so an
 # existing one is reused). To use an existing one instead:
 #   PY=/path/to/python tools/fetch-person-model.sh
 # To reuse files you already have (they are still checked):
@@ -77,14 +77,14 @@ if [ -z "${PY:-}" ]; then
     mkdir -p "$ROOT/models"
     python3 -m venv "$VENV"
     "$VENV/bin/python" -m pip install --quiet --upgrade pip
-    "$VENV/bin/python" -m pip install --quiet -r "$ROOT/tools/person-seg/requirements.txt"
+    "$VENV/bin/python" -m pip install --quiet -r "$ROOT/tools/person-model/requirements.txt"
   fi
   PY="$VENV/bin/python"
 fi
 
 # Convert. Run from the temporary folder, so nothing in the current folder
 # is imported by accident.
-(cd "$TMP" && "$PY" -W ignore "$ROOT/tools/person-seg/export_rvm.py" "$SRC" "$WEIGHTS" "$WIDTH" "$HEIGHT" 1 \
+(cd "$TMP" && "$PY" -W ignore "$ROOT/tools/person-model/export_rvm.py" "$SRC" "$WEIGHTS" "$WIDTH" "$HEIGHT" 1 \
   "$TMP/$PKG")
 
 mkdir -p "$ROOT/models"

@@ -2,7 +2,7 @@
 #   python contain-measure.py seqdir resdir [resdir ...] [--sheet out.png]
 # --sheet also saves a contact sheet: for each distractor, a frame with it
 # far off, touching the person and moving away, then each run's matte.
-# Each resdir holds masks_640x360.u8 (tools/person-e2e/person-e2e.m contain).
+# Each resdir holds masks_640x360.u8 (tools/headless-test/headless-test.m contain).
 # All at 640x360, matte 0..1. Columns, per distractor:
 #   far      mean matte on the distractor while it is well away from the
 #            person (gap > 80 px at 1280): what should be gone

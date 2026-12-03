@@ -344,7 +344,7 @@ static inline gs_texture_t *load_texture(const char *path, uint32_t *w, uint32_t
 	return tex;
 }
 
-/* Loads f000.png, f001.png, ... from `dir` (tools/person-seg/make_person_seq.py)
+/* Loads f000.png, f001.png, ... from `dir` (tools/person-model/make_person_seq.py)
  * into seq_data and registers the sequence source. Returns the frame count. */
 static inline int load_sequence(const char *dir)
 {

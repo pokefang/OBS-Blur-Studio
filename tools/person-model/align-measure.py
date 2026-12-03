@@ -1,5 +1,5 @@
 # How well the cutout lines up with the picture it is shown on, and how
-# far that picture is held back, from tools/person-e2e/person-e2e.m align.
+# far that picture is held back, from tools/headless-test/headless-test.m align.
 #   python align-measure.py seqdir resdir [resdir ...]
 # seqdir is a make_person_seq.py folder; each resdir holds rgba_640x360.u8,
 # the filter's Result view every frame (premultiplied colour and alpha,

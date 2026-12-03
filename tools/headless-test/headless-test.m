@@ -1,14 +1,15 @@
 /*
- * Headless tests of the Power Key, without the OBS app.
+ * Headless tests of OBS Fang Effects (Power Blur and Power Key), without the
+ * OBS app.
  *
- *   tools/person-e2e/run.sh build/obs-fang-effects.plugin image.png out_dir load
- *   tools/person-e2e/run.sh build/obs-fang-effects.plugin image.png out_dir still
- *   tools/person-e2e/run.sh build/obs-fang-effects.plugin image.png out_dir lag sequence_dir
- *   tools/person-e2e/run.sh build/obs-fang-effects.plugin image.png out_dir contain sequence_dir
- *   tools/person-e2e/run.sh build/obs-fang-effects.plugin image.png out_dir align sequence_dir
+ *   tools/headless-test/run.sh build/obs-fang-effects.plugin image.png out_dir load
+ *   tools/headless-test/run.sh build/obs-fang-effects.plugin image.png out_dir still
+ *   tools/headless-test/run.sh build/obs-fang-effects.plugin image.png out_dir lag sequence_dir
+ *   tools/headless-test/run.sh build/obs-fang-effects.plugin image.png out_dir contain sequence_dir
+ *   tools/headless-test/run.sh build/obs-fang-effects.plugin image.png out_dir align sequence_dir
  *
- * load: checks the filters the plugin registers (Power Blur and the Person
- *   Key, and not the removed depth filters), and that settings saved by
+ * load: checks the filters the plugin registers (Power Blur and Power Key,
+ *   and not the depth filters earlier versions had), and that settings saved by
  *   earlier versions load unchanged and build their settings view. Exits
  *   non-zero on a failure.
  *
@@ -17,24 +18,24 @@
  *   lock off, with Faster edges, with Edge refine off, and with a safety
  *   box. Prints the status line and the cost of a frame.
  *
- * lag: a tools/person-seg/make_person_seq.py folder (a person sliding over
+ * lag: a tools/person-model/make_person_seq.py folder (a person sliding over
  *   a room, then a cut to the mirror image). For each setup below a fresh
  *   filter in its Matte view plays the sequence frame exact, one frame per
  *   tick of OBS's 30 fps video thread, after the model has settled on the
  *   first frame.
  *   Every frame is kept, scaled to 640x360 and one channel, in
- *   <setup>/masks_640x360.u8, for tools/person-seg/measure.py. Prints the
+ *   <setup>/masks_640x360.u8, for tools/person-model/measure.py. Prints the
  *   render thread time per frame (median, worst) and the status line.
  *
- * contain: a tools/person-seg/make_contain_seq.py folder (the person still,
+ * contain: a tools/person-model/make_contain_seq.py folder (the person still,
  *   a distractor off to the side moving in and away). Plays it through the
  *   Power Key with the subject lock on and off (and the safety box), and
- *   keeps every matte as above; tools/person-seg/contain-measure.py scores
+ *   keeps every matte as above; tools/person-model/contain-measure.py scores
  *   them and, with --sheet, saves a contact sheet PNG.
  *
-  * align: the same kind of sequence as lag, through the Power Key's Result
- *   view with and without "Line up video with the cutout". Every frame is kept as RGBA at
- *   640x360 in <setup>/rgba_640x360.u8; tools/person-seg/align-measure.py
+ * align: the same kind of sequence as lag, through the Power Key's Result
+ *   view with and without "Line up video with the cutout". Every frame is
+ *   kept as RGBA at 640x360 in <setup>/rgba_640x360.u8; tools/person-model/align-measure.py
  *   finds which input frame each output picture is (the delay) and how far
  *   the cutout's alpha is from that frame's true outline.
  *
@@ -262,10 +263,10 @@ static int run_lag(const char *seq, const char *out)
 	if (!load_sequence(seq))
 		return 1;
 	const struct setup setups[] = {
-		{"person-lock", "person_key_filter", true, true, false, false},
-		{"person-nolock", "person_key_filter", false, false, false, false},
-		{"person-regions", "person_key_filter", true, false, false, false},
-		{"person-snap", "person_key_filter", true, true, true, false},
+		{"person-lock", "person_key_filter", true, true, false, false, false, false},
+		{"person-nolock", "person_key_filter", false, false, false, false, false, false},
+		{"person-regions", "person_key_filter", true, false, false, false, false, false},
+		{"person-snap", "person_key_filter", true, true, true, false, false, false},
 	};
 	double worst = 0.0;
 	for (size_t i = 0; i < sizeof(setups) / sizeof(setups[0]); i++) {
@@ -305,10 +306,10 @@ static int run_contain(const char *seq, const char *out)
 	if (!load_sequence(seq))
 		return 1;
 	const struct setup setups[] = {
-		{"lock-off", "person_key_filter", false, false, false, false},
-		{"lock-regions", "person_key_filter", true, false, false, false},
-		{"lock-on", "person_key_filter", true, true, false, false},
-		{"lock-on-box", "person_key_filter", true, true, false, true},
+		{"lock-off", "person_key_filter", false, false, false, false, false, false},
+		{"lock-regions", "person_key_filter", true, false, false, false, false, false},
+		{"lock-on", "person_key_filter", true, true, false, false, false, false},
+		{"lock-on-box", "person_key_filter", true, true, false, true, false, false},
 	};
 	double worst = 0.0;
 	for (size_t i = 0; i < sizeof(setups) / sizeof(setups[0]); i++) {
@@ -521,6 +522,11 @@ static int check_saved(const char *id, const char *json)
 static int run_load(void)
 {
 	int fails = 0;
+	obs_module_t *mod = obs_get_module("obs-fang-effects");
+	if (mod)
+		printf("ok module obs-fang-effects loads as \"%s\"\n", obs_get_module_name(mod));
+	else
+		printf("FAIL module obs-fang-effects is not loaded\n"), fails++;
 	const char *want[] = {"power_blur_filter", "person_key_filter"};
 	for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
 		const char *name = obs_source_get_display_name(want[i]);

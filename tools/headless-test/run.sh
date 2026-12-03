@@ -1,9 +1,10 @@
 #!/bin/bash
-# Runs the Power Key through libobs without the OBS app.
+# Loads the plugin into libobs without the OBS app and tests Power Blur and
+# Power Key headless.
 #
-#   tools/person-e2e/run.sh /path/to/build/obs-fang-effects.plugin image.png out_dir load|still|lag|contain|align [seq_dir]
+#   tools/headless-test/run.sh /path/to/build/obs-fang-effects.plugin image.png out_dir load|still|lag|contain|align [seq_dir]
 #
-# See person-e2e.m for what each test saves and prints.
+# See headless-test.m for what each test saves and prints.
 #
 # Needs /Applications/OBS.app and an obs-studio checkout for headers:
 #   OBS_SOURCE_DIR=/path/to/obs-studio (default ~/src/obs-studio)
@@ -15,7 +16,7 @@ OUT="${3:?output folder}"
 shift 3
 # "person" before the mode is still accepted, as earlier versions needed it.
 [ "${1:-}" = person ] && shift
-PROG=person-e2e
+PROG=headless-test
 OBS="${OBS_SOURCE_DIR:-$HOME/src/obs-studio}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"

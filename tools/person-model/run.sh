@@ -3,7 +3,7 @@
 # accurate) against RobustVideoMatting on Core ML, for a live key that does
 # not trail the subject.
 #
-#   PY=venv/bin/python tools/person-seg/run.sh webcam_still.png out_dir [rvm.mlpackage ...]
+#   PY=venv/bin/python tools/person-model/run.sh webcam_still.png out_dir [rvm.mlpackage ...]
 #
 # 1. Cuts the person out of the still with Vision accurate, inpaints the
 #    room and builds a 1280x720 sequence of the person sliding over it
@@ -18,7 +18,7 @@
 #
 # RVM models come from export_rvm.py (needs the RVM coreml branch checkout,
 # rvm_mobilenetv3.pth from its v1.0.0 release, torch and coremltools; see
-# tools/person-seg/requirements.txt). RVM is GPL-3.0.
+# tools/person-model/requirements.txt). RVM is GPL-3.0.
 # Python packages: numpy, opencv. Needs Xcode for swiftc.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

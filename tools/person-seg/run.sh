@@ -18,7 +18,7 @@
 #
 # RVM models come from export_rvm.py (needs the RVM coreml branch checkout,
 # rvm_mobilenetv3.pth from its v1.0.0 release, torch and coremltools; see
-# tools/depth-quality/requirements*.txt). RVM is GPL-3.0.
+# tools/person-seg/requirements.txt). RVM is GPL-3.0.
 # Python packages: numpy, opencv. Needs Xcode for swiftc.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

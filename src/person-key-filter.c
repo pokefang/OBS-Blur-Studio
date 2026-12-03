@@ -10,9 +10,9 @@
 
 /*
  * Person Key: removes the background around a person without a green
- * screen, with a person matting model (RobustVideoMatting) instead of
- * depth. It follows the person about two frames behind, where Depth Key
- * trails by four or more. The output is premultiplied with real alpha.
+ * screen, with a person matting model (RobustVideoMatting). It follows
+ * the person about two frames behind. The output is premultiplied with
+ * real alpha.
  *
  * Each frame, on the render thread:
  *   1. The input is drawn to a texture and handed to depth-input.c, which
@@ -21,8 +21,8 @@
  *      hands back the small matte.
  *   2. person-matte.c refines it to full resolution with a colour guided
  *      filter and applies the safety box, if on.
- *   3. Shrink / grow and Softness work as in Depth Key (KeyBlur), and
- *      KeyOutput applies the matte, or shows it, or an overlay.
+ *   3. Shrink / grow and Softness blur the matte (KeyBlur) and cut it at a
+ *      level, and KeyOutput applies the matte, or shows it, or an overlay.
  */
 
 #include <obs-module.h>
@@ -213,7 +213,7 @@ static void pk_update(void *data, obs_data_t *settings)
 
 	/* The worker itself is joined on the next render, never here. */
 	const enum pb_compute_units units = pb_depth_model_units(PB_MODEL_PERSON, PB_COMPUTE_NEURAL_ENGINE);
-	pb_depth_input_configure(&f->person, PB_MODEL_PERSON, units, 0.0f, PB_FOCUS_MANUAL);
+	pb_depth_input_configure(&f->person, PB_MODEL_PERSON, units);
 	pb_depth_input_configure_matte(&f->person, &f->lock, f->snap);
 	pb_depth_input_keep_history(&f->person, f->align);
 }
@@ -242,7 +242,7 @@ static void *pk_create(obs_data_t *settings, obs_source_t *context)
 	struct person_key *f = bzalloc(sizeof(*f));
 	f->context = context;
 
-	char *path = obs_module_file("effects/depth.effect");
+	char *path = obs_module_file("effects/person-key.effect");
 	char *errors = NULL;
 
 	obs_enter_graphics();
@@ -452,11 +452,11 @@ static obs_properties_t *pk_properties(void *data)
 	obs_property_text_set_info_type(p, st.state == PB_DEPTH_FAILED || st.model_missing ? OBS_TEXT_INFO_ERROR
 											     : OBS_TEXT_INFO_NORMAL);
 
-	p = obs_properties_add_list(props, S_VIEW, T_("DepthKey.View"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
-	obs_property_list_add_int(p, T_("DepthKey.View.Result"), VIEW_RESULT);
-	obs_property_list_add_int(p, T_("DepthKey.View.Matte"), VIEW_MATTE);
-	obs_property_list_add_int(p, T_("DepthKey.View.Overlay"), VIEW_OVERLAY);
-	obs_property_set_long_description(p, T_("DepthKey.View.Description"));
+	p = obs_properties_add_list(props, S_VIEW, T_("PersonKey.View"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(p, T_("PersonKey.View.Result"), VIEW_RESULT);
+	obs_property_list_add_int(p, T_("PersonKey.View.Matte"), VIEW_MATTE);
+	obs_property_list_add_int(p, T_("PersonKey.View.Overlay"), VIEW_OVERLAY);
+	obs_property_set_long_description(p, T_("PersonKey.View.Description"));
 
 	/* Subject lock, a checkable group, on by default. */
 	obs_properties_t *lock = obs_properties_create();
@@ -478,13 +478,13 @@ static obs_properties_t *pk_properties(void *data)
 	p = obs_properties_add_group(props, S_BOX, T_("PersonKey.Box"), OBS_GROUP_CHECKABLE, box);
 	obs_property_set_long_description(p, T_("PersonKey.Box.Description"));
 
-	p = obs_properties_add_float_slider(props, S_SOFTNESS, T_("DepthKey.Softness"), 0.0, 32.0, 0.5);
+	p = obs_properties_add_float_slider(props, S_SOFTNESS, T_("PersonKey.Softness"), 0.0, 32.0, 0.5);
 	obs_property_float_set_suffix(p, " px");
-	obs_property_set_long_description(p, T_("DepthKey.Softness.Description"));
-	p = obs_properties_add_float_slider(props, S_CHOKE, T_("DepthKey.Choke"), -32.0, 32.0, 0.5);
+	obs_property_set_long_description(p, T_("PersonKey.Softness.Description"));
+	p = obs_properties_add_float_slider(props, S_CHOKE, T_("PersonKey.Choke"), -32.0, 32.0, 0.5);
 	obs_property_float_set_suffix(p, " px");
-	obs_property_set_long_description(p, T_("DepthKey.Choke.Description"));
-	p = obs_properties_add_float_slider(props, S_EDGE, T_("DepthKey.Edge"), 0.0, 100.0, 1.0);
+	obs_property_set_long_description(p, T_("PersonKey.Choke.Description"));
+	p = obs_properties_add_float_slider(props, S_EDGE, T_("PersonKey.Edge"), 0.0, 100.0, 1.0);
 	obs_property_float_set_suffix(p, "%");
 	obs_property_set_long_description(p, T_("PersonKey.Edge.Description"));
 	p = obs_properties_add_bool(props, S_SNAP, T_("PersonKey.Snap"));

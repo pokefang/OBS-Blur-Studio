@@ -35,15 +35,8 @@ static struct entry *hub;
 
 static const char *model_file(enum pb_depth_model_id model)
 {
-	switch (model) {
-	case PB_MODEL_VDA_SMALL:
-		return "models/VideoDepthAnythingSmallF16.mlmodelc";
-	case PB_MODEL_PERSON:
-		return "models/RobustVideoMattingMNV3F16.mlmodelc";
-	case PB_MODEL_DA2_SMALL:
-	default:
-		return "models/DepthAnythingV2SmallF16.mlmodelc";
-	}
+	UNUSED_PARAMETER(model);
+	return "models/RobustVideoMattingMNV3F16.mlmodelc";
 }
 
 bool pb_depth_model_installed(enum pb_depth_model_id model)
@@ -63,15 +56,9 @@ static bool has_neural_engine(void)
 
 enum pb_compute_units pb_depth_model_units(enum pb_depth_model_id model, enum pb_compute_units wanted)
 {
-	switch (model) {
-	case PB_MODEL_VDA_SMALL:
-		return PB_COMPUTE_GPU;
-	case PB_MODEL_PERSON:
-		return has_neural_engine() ? PB_COMPUTE_NEURAL_ENGINE : PB_COMPUTE_ALL;
-	case PB_MODEL_DA2_SMALL:
-	default:
-		return wanted;
-	}
+	UNUSED_PARAMETER(model);
+	UNUSED_PARAMETER(wanted);
+	return has_neural_engine() ? PB_COMPUTE_NEURAL_ENGINE : PB_COMPUTE_ALL;
 }
 
 struct pb_depth_share *pb_depth_share_acquire(const void *key, enum pb_depth_model_id model,
@@ -99,7 +86,7 @@ struct pb_depth_share *pb_depth_share_acquire(const void *key, enum pb_depth_mod
 	s->entry = e;
 	s->consumer = pb_depth_worker_add_consumer(e->worker);
 	if (e->users > 1)
-		blog(LOG_INFO, "[depth] %d depth filters share one depth model on a source", e->users);
+		blog(LOG_INFO, "[depth] %d filters share one model on a source", e->users);
 	pthread_mutex_unlock(&hub_mutex);
 	return s;
 }

@@ -10,8 +10,8 @@
 
 /*
  * Turns the person model's small matte into a full resolution one with a
- * colour guided filter (depth.effect, GfStats to PersonMatte), shared by
- * the Person Key and Depth Blur's "Keep the person sharp".
+ * colour guided filter (person-key.effect, GfStats to PersonMatte), for
+ * the Person Key.
  *
  * The filter is fit at the model's resolution on the current small frame
  * by default. With `snap` it is fit on the frame the matte was made from

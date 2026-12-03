@@ -1,26 +1,30 @@
 /*
  * Headless tests of the Person Key, without the OBS app.
  *
- *   tools/depth-e2e/run.sh build/obs-power-blur.plugin image.png out_dir person still
- *   tools/depth-e2e/run.sh build/obs-power-blur.plugin image.png out_dir person lag sequence_dir
- *   tools/depth-e2e/run.sh build/obs-power-blur.plugin image.png out_dir person contain sequence_dir
+ *   tools/person-e2e/run.sh build/obs-power-blur.plugin image.png out_dir load
+ *   tools/person-e2e/run.sh build/obs-power-blur.plugin image.png out_dir still
+ *   tools/person-e2e/run.sh build/obs-power-blur.plugin image.png out_dir lag sequence_dir
+ *   tools/person-e2e/run.sh build/obs-power-blur.plugin image.png out_dir contain sequence_dir
+ *   tools/person-e2e/run.sh build/obs-power-blur.plugin image.png out_dir align sequence_dir
+ *
+ * load: checks the filters the plugin registers (Power Blur and the Person
+ *   Key, and not the removed depth filters), and that settings saved by
+ *   earlier versions load unchanged and build their settings view. Exits
+ *   non-zero on a failure.
  *
  * still: keys the image with the defaults and saves the Result (RGBA with
  *   real alpha), Matte and Overlay views, then the Matte with the subject
  *   lock off, with Faster edges, with Edge refine off, and with a safety
- *   box, and Depth Blur with and without "Keep the person sharp". Prints
- *   the status lines and the cost of a frame.
+ *   box. Prints the status line and the cost of a frame.
  *
  * lag: a tools/person-seg/make_person_seq.py folder (a person sliding over
  *   a room, then a cut to the mirror image). For each setup below a fresh
- *   filter in its Matte view (Depth Blur: Depth map) plays the sequence
- *   frame exact, one frame per tick of OBS's 30 fps video thread, after the
- *   model has settled on the first frame.
+ *   filter in its Matte view plays the sequence frame exact, one frame per
+ *   tick of OBS's 30 fps video thread, after the model has settled on the
+ *   first frame.
  *   Every frame is kept, scaled to 640x360 and one channel, in
  *   <setup>/masks_640x360.u8, for tools/person-seg/measure.py. Prints the
  *   render thread time per frame (median, worst) and the status line.
- *   Then switches a Depth Blur between its own depth and the person
- *   outline while playing, and prints the worst render thread frame.
  *
  * contain: a tools/person-seg/make_contain_seq.py folder (the person still,
  *   a distractor off to the side moving in and away). Plays it through the
@@ -28,9 +32,8 @@
  *   keeps every matte as above; tools/person-seg/contain-measure.py scores
  *   them and, with --sheet, saves a contact sheet PNG.
  *
- * align: the same kind of sequence as lag, through the Person Key's Result
- *   view with and without "Line up video with the cutout", and Depth Blur
- *   with the person outline lined up. Every frame is kept as RGBA at
+  * align: the same kind of sequence as lag, through the Person Key's Result
+ *   view with and without "Line up video with the cutout". Every frame is kept as RGBA at
  *   640x360 in <setup>/rgba_640x360.u8; tools/person-seg/align-measure.py
  *   finds which input frame each output picture is (the delay) and how far
  *   the cutout's alpha is from that frame's true outline.
@@ -60,7 +63,7 @@ static double wait_matte(struct frame *fr, obs_source_t *src, obs_source_t *filt
 		obs_properties_t *props = obs_source_properties(filter);
 		obs_property_t *p = obs_properties_get(props, "status");
 		const char *text = p ? obs_property_description(p) : "";
-		const bool running = strstr(text, "per matte") || strstr(text, "per depth map");
+		const bool running = strstr(text, "per matte") != NULL;
 		obs_properties_destroy(props);
 		const double s = (double)(os_gettime_ns() - t0) / 1e9;
 		if (running)
@@ -122,24 +125,6 @@ static int run_still(const char *image, const char *out)
 	obs_source_filter_remove(src, key);
 	obs_source_release(key);
 	obs_data_release(fs);
-
-	/* Depth Blur, plain and keeping the person sharp. */
-	obs_data_t *bs = obs_data_create();
-	obs_data_set_double(bs, "max_blur", 40.0);
-	obs_source_t *blur = obs_source_create("depth_blur_filter", "depth blur", bs, NULL);
-	obs_source_filter_add(src, blur);
-	printf("depth model running after %.1f s\n", wait_matte(&fr, src, blur, 600.0));
-	save_view(&fr, src, blur, bs, out, "blur-depth.png");
-	print_cost("depth blur", measure(&fr, src, 60));
-	obs_data_set_bool(bs, "person_sharp", true);
-	obs_source_update(blur, bs);
-	render_for(&fr, src, 3.0);
-	save(&fr, out, "blur-person.png");
-	print_status("depth blur", blur);
-	print_cost("depth blur + person", measure(&fr, src, 60));
-	obs_source_filter_remove(src, blur);
-	obs_source_release(blur);
-	obs_data_release(bs);
 
 	frame_free(&fr);
 	obs_source_release(src);
@@ -246,10 +231,6 @@ static obs_source_t *make_filter(const struct setup *su)
 	obs_data_t *fs = obs_data_create();
 	obs_data_set_int(fs, "view", su->align || su->result ? 0 : 1);
 	obs_data_set_bool(fs, "line_up", su->align);
-	if (strcmp(su->filter, "depth_blur_filter") == 0) {
-		obs_data_set_bool(fs, "person_sharp", true);
-		obs_data_set_double(fs, "max_blur", 30.0);
-	}
 	if (strcmp(su->filter, "person_key_filter") == 0) {
 		obs_data_set_bool(fs, "subject_lock", su->lock);
 		obs_data_set_bool(fs, "subject_zone", su->zone);
@@ -258,10 +239,6 @@ static obs_source_t *make_filter(const struct setup *su)
 		/* A box around the left two thirds, where the person stands. */
 		obs_data_set_double(fs, "center_x", 40.0);
 		obs_data_set_double(fs, "width", 60.0);
-	} else if (strcmp(su->filter, "depth_key_filter") == 0) {
-		/* Depth Key defaults, Matte view. */
-	} else {
-		/* Depth Blur: the Depth map view. */
 	}
 	obs_source_t *f = obs_source_create(su->filter, su->name, fs, NULL);
 	obs_data_release(fs);
@@ -280,18 +257,6 @@ static double run_setup(const char *out, const struct setup *su)
 	return worst;
 }
 
-/* Depth Blur switching between plain depth and the person outline every
- * second while it plays: the person model loads, runs and stops again. */
-static void switch_person(obs_source_t *filter, int frame)
-{
-	if (frame % 30 != 0)
-		return;
-	obs_data_t *fs = obs_source_get_settings(filter);
-	obs_data_set_bool(fs, "person_sharp", (frame / 30) % 2 == 1);
-	obs_source_update(filter, fs);
-	obs_data_release(fs);
-}
-
 static int run_lag(const char *seq, const char *out)
 {
 	if (!load_sequence(seq))
@@ -301,7 +266,6 @@ static int run_lag(const char *seq, const char *out)
 		{"person-nolock", "person_key_filter", false, false, false, false},
 		{"person-regions", "person_key_filter", true, false, false, false},
 		{"person-snap", "person_key_filter", true, true, true, false},
-		{"depth-key", "depth_key_filter", false, false, false, false},
 	};
 	double worst = 0.0;
 	for (size_t i = 0; i < sizeof(setups) / sizeof(setups[0]); i++) {
@@ -309,26 +273,13 @@ static int run_lag(const char *seq, const char *out)
 		worst = w > worst ? w : worst;
 	}
 
-	/* Model switching while playing. */
-	obs_source_t *src = obs_source_create("e2e_sequence", "switch", NULL, NULL);
-	obs_data_t *bs = obs_data_create();
-	obs_data_set_double(bs, "max_blur", 30.0);
-	obs_source_t *blur = obs_source_create("depth_blur_filter", "blur-switch", bs, NULL);
-	obs_data_release(bs);
-	obs_source_filter_add(src, blur);
-	const double w = play(out, "blur-switch", src, blur, switch_person);
-	worst = w > worst ? w : worst;
-	obs_source_filter_remove(src, blur);
-	obs_source_release(blur);
-	obs_source_release(src);
-
 	printf("worst render thread frame over every run: %.2f ms\n", worst);
 	free_sequence();
 	return 0;
 }
 
 /* Line up video with the cutout: the Result view, colour and alpha kept,
- * with and without it, and Depth Blur with the person outline lined up. */
+ * with and without it. */
 static int run_align(const char *seq, const char *out)
 {
 	if (!load_sequence(seq))
@@ -337,7 +288,6 @@ static int run_align(const char *seq, const char *out)
 	const struct setup setups[] = {
 		{"align-on", "person_key_filter", true, true, false, false, true, true},
 		{"align-off", "person_key_filter", true, true, false, false, false, true},
-		{"blur-align", "depth_blur_filter", false, false, false, false, true, true},
 	};
 	double worst = 0.0;
 	for (size_t i = 0; i < sizeof(setups) / sizeof(setups[0]); i++) {
@@ -370,11 +320,99 @@ static int run_contain(const char *seq, const char *out)
 	return 0;
 }
 
+/* Settings as saved by earlier versions, with every key off its default, so
+ * a changed key or a default written over a saved value shows. */
+static const char *old_person_key =
+	"{\"view\":2,\"subject_lock\":false,\"subject_zone\":false,\"zone_room\":150.0,"
+	"\"safety_box\":true,\"box_follow\":true,\"shape\":1,\"center_x\":40.0,\"center_y\":55.0,"
+	"\"width\":45.0,\"height\":80.0,\"rotation\":10.0,\"roundness\":30.0,\"feather_inner\":2.0,"
+	"\"feather_outer\":7.0,\"softness\":3.5,\"choke\":2.0,\"edge_refine\":60.0,\"edge_snap\":true,"
+	"\"line_up\":true,\"line_up_frames\":3}";
+static const char *old_power_blur =
+	"{\"blur_target\":0,\"blur_type\":1,\"blur_amount\":42.0,\"blur_angle\":30.0,"
+	"\"power_window\":true,\"shape\":1,\"center_x\":30.0,\"center_y\":60.0,\"width\":35.0,"
+	"\"height\":45.0,\"rotation\":15.0,\"roundness\":25.0,\"feather_inner\":1.0,\"feather_outer\":9.0,"
+	"\"invert\":true,\"outline\":2}";
+
+/* Creates `id` from `json` and checks every saved value comes back as is,
+ * and that its settings view builds. Returns the number of failures. */
+static int check_saved(const char *id, const char *json)
+{
+	int fails = 0;
+	obs_data_t *saved = obs_data_create_from_json(json);
+	obs_source_t *f = obs_source_create(id, "saved", saved, NULL);
+	if (!f) {
+		printf("FAIL %s: could not create from saved settings\n", id);
+		obs_data_release(saved);
+		return 1;
+	}
+	obs_data_t *now = obs_source_get_settings(f);
+	for (obs_data_item_t *item = obs_data_first(saved); item; obs_data_item_next(&item)) {
+		const char *key = obs_data_item_get_name(item);
+		bool same;
+		switch (obs_data_item_gettype(item)) {
+		case OBS_DATA_BOOLEAN:
+			same = obs_data_get_bool(now, key) == obs_data_item_get_bool(item);
+			break;
+		case OBS_DATA_NUMBER:
+			same = obs_data_get_double(now, key) == obs_data_item_get_double(item);
+			break;
+		default:
+			same = true;
+		}
+		if (!same) {
+			printf("FAIL %s: saved %s did not load as saved\n", id, key);
+			fails++;
+		}
+	}
+	obs_properties_t *props = obs_source_properties(f);
+	if (!props) {
+		printf("FAIL %s: no settings view\n", id);
+		fails++;
+	} else {
+		printf("  %s settings view:", id);
+		for (obs_property_t *p = obs_properties_first(props); p; obs_property_next(&p))
+			printf(" %s%s", obs_property_name(p), obs_property_visible(p) ? "" : "(hidden)");
+		printf("\n");
+		obs_properties_destroy(props);
+	}
+	obs_data_release(now);
+	obs_source_release(f);
+	obs_data_release(saved);
+	if (!fails)
+		printf("ok %s: old saved settings load unchanged\n", id);
+	return fails;
+}
+
+static int run_load(void)
+{
+	int fails = 0;
+	const char *want[] = {"power_blur_filter", "person_key_filter"};
+	for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+		const char *name = obs_source_get_display_name(want[i]);
+		if (name)
+			printf("ok %s registers as \"%s\"\n", want[i], name);
+		else
+			printf("FAIL %s is not registered\n", want[i]), fails++;
+	}
+	const char *gone[] = {"depth_blur_filter", "depth_key_filter"};
+	for (size_t i = 0; i < sizeof(gone) / sizeof(gone[0]); i++) {
+		if (obs_source_get_display_name(gone[i]))
+			printf("FAIL %s is still registered\n", gone[i]), fails++;
+		else
+			printf("ok %s is gone\n", gone[i]);
+	}
+	fails += check_saved("person_key_filter", old_person_key);
+	fails += check_saved("power_blur_filter", old_power_blur);
+	printf(fails ? "load: %d failures\n" : "load: all passed\n", fails);
+	return fails ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
 	@autoreleasepool {
 		if (argc < 5) {
-			fprintf(stderr, "usage: %s obs-power-blur.plugin image out_dir still|lag|contain|align [sequence_dir]\n",
+			fprintf(stderr, "usage: %s obs-power-blur.plugin image out_dir load|still|lag|contain|align [sequence_dir]\n",
 				argv[0]);
 			return 2;
 		}
@@ -385,7 +423,9 @@ int main(int argc, char **argv)
 			return 1;
 
 		int r = 2;
-		if (strcmp(mode, "still") == 0)
+		if (strcmp(mode, "load") == 0)
+			r = run_load();
+		else if (strcmp(mode, "still") == 0)
 			r = run_still(image, out);
 		else if (strcmp(mode, "lag") == 0 && argc > 5)
 			r = run_lag(argv[5], out);

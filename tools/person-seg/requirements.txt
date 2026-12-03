@@ -1,5 +1,5 @@
-# What tools/fetch-stable-model.sh needs to convert Video Depth Anything
-# Small to Core ML. Python 3.9 to 3.12.
+# What tools/fetch-person-model.sh (export_rvm.py) needs to convert
+# RobustVideoMatting to Core ML. Python 3.9 to 3.12.
 coremltools==8.3.0
 easydict==1.15
 einops==0.8.2

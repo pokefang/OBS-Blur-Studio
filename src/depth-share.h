@@ -9,12 +9,13 @@
  */
 
 /*
- * One depth worker per source, model and compute units, shared by every
- * depth filter on that source. Depth Blur and Depth Key on one camera then
- * run the model once per frame instead of twice.
+ * One model worker per source, model and compute units, shared by every
+ * Person Key on that source, so two of them on one camera run the model
+ * once per frame instead of twice.
  *
  * The model choice sits here too: each pb_depth_model_id is a file name in
- * the plugin's data and the compute units it may run on.
+ * the plugin's data and the compute units it may run on. (The "depth"
+ * names are from when the plugin also had depth filters.)
  */
 
 #pragma once
@@ -26,19 +27,15 @@ extern "C" {
 #endif
 
 enum pb_depth_model_id {
-	PB_MODEL_DA2_SMALL = 0, /* "Standard": Depth Anything V2 Small, Apple Core ML fp16 */
-	PB_MODEL_VDA_SMALL = 1, /* "Stable": Video Depth Anything Small, streaming, fp16 */
-	PB_MODEL_PERSON = 2,    /* Person Key: RobustVideoMatting MobileNetV3, a matte, fp16 */
+	/* 0 and 1 were the depth models, now removed. */
+	PB_MODEL_PERSON = 2, /* Person Key: RobustVideoMatting MobileNetV3, a matte, fp16 */
 };
 
-/* True when the model's compiled file is in the plugin's data. The Stable
- * and person models are optional (tools/fetch-stable-model.sh,
- * tools/fetch-person-model.sh), so a build may lack them. */
+/* True when the model's compiled file is in the plugin's data. The person
+ * model is built by tools/fetch-person-model.sh, so a build may lack it. */
 bool pb_depth_model_installed(enum pb_depth_model_id model);
 
 /* The compute units `model` actually runs on when `wanted` is asked for.
- * The Stable model runs on the GPU only: on the Neural Engine its first
- * load takes most of an hour and it then runs at under 2 maps a second.
  * The person model runs on the Neural Engine (3 to 5 ms a frame) on Apple
  * silicon, and wherever Core ML picks on a Mac without one. */
 enum pb_compute_units pb_depth_model_units(enum pb_depth_model_id model, enum pb_compute_units wanted);

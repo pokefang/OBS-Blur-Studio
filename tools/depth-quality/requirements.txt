@@ -1,7 +1,0 @@
-# Python 3.9+. torch and transformers are only needed for convert_dav2.py.
-coremltools==8.3.0
-numpy<2
-opencv-python-headless
-pillow
-torch==2.5.1
-transformers==4.46.3

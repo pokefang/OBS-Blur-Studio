@@ -1,9 +1,8 @@
 #!/bin/bash
-# Builds the Person Key model on this Mac: RobustVideoMatting MobileNetV3,
+# Builds the Power Key model on this Mac: RobustVideoMatting MobileNetV3,
 # converted to a Core ML ML Program at 512x288 with no refiner, fp16, saved
 # as models/RobustVideoMattingMNV3F16.mlpackage (git ignores models/). The
-# next build bundles it, and the Person Key filter and Depth Blur's "Keep
-# the person sharp" work.
+# next build bundles it, and the Power Key filter works.
 #
 #   tools/fetch-person-model.sh
 #
@@ -16,10 +15,10 @@
 # checked by SHA-256.
 #
 # The conversion needs Python 3.9 to 3.12 with torch, torchvision and
-# coremltools, the same packages as the Stable depth model. The first run
-# makes a virtual environment in models/.venv-stable (about 1 GB, packages
-# from tools/depth-quality/requirements-stable.txt), shared with
-# tools/fetch-stable-model.sh. To use an existing one instead:
+# coremltools. The first run makes a virtual environment in
+# models/.venv-stable (about 1 GB, packages from
+# tools/person-seg/requirements.txt; the folder keeps its old name so an
+# existing one is reused). To use an existing one instead:
 #   PY=/path/to/python tools/fetch-person-model.sh
 # To reuse files you already have (they are still checked):
 #   RVM_WEIGHTS=/path/rvm_mobilenetv3.pth RVM_SRC=/path/RobustVideoMatting
@@ -78,7 +77,7 @@ if [ -z "${PY:-}" ]; then
     mkdir -p "$ROOT/models"
     python3 -m venv "$VENV"
     "$VENV/bin/python" -m pip install --quiet --upgrade pip
-    "$VENV/bin/python" -m pip install --quiet -r "$ROOT/tools/depth-quality/requirements-stable.txt"
+    "$VENV/bin/python" -m pip install --quiet -r "$ROOT/tools/person-seg/requirements.txt"
   fi
   PY="$VENV/bin/python"
 fi

@@ -9,25 +9,23 @@
  */
 
 /*
- * The render thread side of depth, shared by Depth Blur and Depth Key:
- *   - joins the depth worker for the filter's source and model
- *     (depth-share.c); on a change of model or compute units it keeps
- *     the old worker until the new one has loaded and made two depth
- *     maps, so the depth never stands still or jumps back, then hands
- *     over and lets the old one stop on its own thread,
+ * The render thread side of the person model, for the Person Key:
+ *   - joins the model worker for the filter's source and model
+ *     (depth-share.c); on a change of model or compute units it keeps the
+ *     old worker until the new one has loaded and made two mattes, so the
+ *     matte never stands still or jumps back, then hands over and lets the
+ *     old one stop on its own thread,
  *   - scales each frame to the model input (the effect's Prep technique),
  *     copies it into a staging surface and hands the one staged on the
  *     previous frame to the worker, so mapping does not wait for the GPU
  *     to finish this frame's copy. PB_DEPTH_RING is how many frames back
- *     that is; each adds a frame of lag. One measured about 70 ms less
- *     than three, with no render stalls even with a second GPU model
- *     running (tools/depth-e2e/lag-e2e.m, model-e2e.m),
- *   - uploads the newest finished depth map as a 16 bit texture.
+ *     that is; each adds a frame of lag,
+ *   - uploads the newest finished matte as a 16 bit texture (65535 is the
+ *     person), and can also bring the model's own input frame (for the
+ *     guided filter) and where the person is.
  *
- * The Person Key and Depth Blur's person outline use it the same way with
- * the person model: the "depth map" is then the person matte (65535 is the
- * person), and it can also bring the model's own input frame (for the
- * guided filter) and where the person is.
+ * (The "depth" names are from when the plugin also had depth filters,
+ * which used this the same way with a depth model.)
  */
 
 #pragma once
@@ -67,7 +65,6 @@ struct pb_depth_input {
 	uint16_t *depth_buf;
 	uint64_t seq;
 	bool have_depth;
-	float auto_focus;
 	uint64_t depth_time;       /* video frame time the shown depth was made from */
 	/* Matte models: the model's input frame for the shown matte, if
 	 * asked for, and where the person is (0..1 of the frame). */
@@ -94,11 +91,9 @@ struct pb_depth_input {
 	enum pb_depth_model_id pending_model;
 	enum pb_compute_units pending_units;
 	const void *key;
-	enum pb_depth_model_id model; /* to run: Standard when Stable is missing */
+	enum pb_depth_model_id model; /* to run */
 	enum pb_compute_units units;  /* to run on */
-	bool model_missing;           /* Stable or the person model is not installed */
-	float smoothing;
-	enum pb_focus_mode mode;
+	bool model_missing;           /* the person model is not installed */
 	struct pb_lock_params lock;
 	bool want_frame;
 };
@@ -107,10 +102,10 @@ struct pb_depth_status {
 	enum pb_depth_state state;
 	enum pb_depth_model_id model;
 	enum pb_compute_units units;
-	bool model_missing; /* Stable or the person model is not installed */
+	bool model_missing; /* the person model is not installed */
 	float ms;  /* average model time, 0 until known */
-	float behind_ms; /* how far the shown depth trails the picture */
-	int users; /* depth filters sharing the model on this source */
+	float behind_ms; /* how far the shown matte trails the picture */
+	int users; /* filters sharing the model on this source */
 };
 
 void pb_depth_input_init(struct pb_depth_input *in, gs_effect_t *effect);
@@ -119,10 +114,9 @@ void pb_depth_input_init(struct pb_depth_input *in, gs_effect_t *effect);
 void pb_depth_input_free(struct pb_depth_input *in);
 
 /* From update. Never waits. */
-void pb_depth_input_configure(struct pb_depth_input *in, enum pb_depth_model_id model, enum pb_compute_units units,
-			      float smoothing, enum pb_focus_mode mode);
+void pb_depth_input_configure(struct pb_depth_input *in, enum pb_depth_model_id model, enum pb_compute_units units);
 
-/* From update, for the person model. Never waits. */
+/* From update. Never waits. */
 void pb_depth_input_configure_matte(struct pb_depth_input *in, const struct pb_lock_params *lock, bool want_frame);
 
 /* From update. Keeps past results with their frames (and asks the worker
@@ -149,16 +143,8 @@ void pb_depth_input_exchange(struct pb_depth_input *in, gs_texture_t *frame);
 gs_texture_t *pb_depth_input_guide(struct pb_depth_input *in);
 
 struct pb_depth_status pb_depth_input_status(struct pb_depth_input *in);
-/* The status line both filters show at the top of their settings. */
+/* The status line the filter shows at the top of its settings. */
 void pb_depth_status_text(char *buf, size_t size, const struct pb_depth_status *st);
-
-/* The "Depth model" and "Run the model on" settings, the same in both
- * filters. The model list hides the compute units for Stable, which runs on
- * the GPU only, and greys Stable out when this build does not have it. */
-#define PB_S_MODEL "depth_model"
-#define PB_S_COMPUTE "compute_units"
-void pb_depth_add_model_properties(obs_properties_t *props, const char *compute_description);
-void pb_depth_model_defaults(obs_data_t *settings);
 
 /* Renders the filter's input (the source and the filters before this one)
  * into `tr`, premultiplied, blending off. NULL when there is nothing. */

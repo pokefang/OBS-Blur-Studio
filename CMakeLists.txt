@@ -19,27 +19,20 @@ add_library(${PROJECT_NAME} MODULE
 target_compile_definitions(${PROJECT_NAME} PRIVATE PLUGIN_VERSION="${PROJECT_VERSION}")
 
 # ---------------------------------------------------------------------------
-# Depth Blur, Depth Key and Person Key (macOS): models through Core ML.
+# Person Key (macOS): the person model through Core ML.
 #
-# The models are not in git. tools/fetch-depth-model.sh downloads Standard
-# (Depth Anything V2 Small) into models/, tools/fetch-stable-model.sh
-# converts Stable (Video Depth Anything Small) and
-# tools/fetch-person-model.sh converts the person model (RobustVideoMatting)
-# into models/, and the build compiles each one present to .mlmodelc inside
-# the bundle.
+# The model is not in git. tools/fetch-person-model.sh converts the person
+# model (RobustVideoMatting) into models/, and the build compiles it to
+# .mlmodelc inside the bundle.
 # ---------------------------------------------------------------------------
 
 if(APPLE)
   enable_language(OBJC)
   target_sources(${PROJECT_NAME} PRIVATE
-    src/depth-blur-filter.c
     src/depth-input.c
     src/depth-input.h
-    src/depth-key-filter.c
     src/depth-model.h
     src/depth-model.m
-    src/depth-post.c
-    src/depth-post.h
     src/depth-share.c
     src/depth-share.h
     src/depth-worker.c
@@ -60,7 +53,7 @@ if(APPLE)
 
   # Compiles models/<name>.mlpackage to .mlmodelc and copies it into the
   # bundle, if the package is there; otherwise says so at `missing_level`.
-  function(bundle_depth_model name missing_level missing_message)
+  function(bundle_model name missing_level missing_message)
     set(_package "${CMAKE_CURRENT_SOURCE_DIR}/models/${name}.mlpackage")
     if(NOT EXISTS "${_package}/Manifest.json")
       message(${missing_level} "${missing_message}")
@@ -76,28 +69,19 @@ if(APPLE)
       DEPENDS "${_package}/Manifest.json"
               "${_package}/Data/com.apple.CoreML/model.mlmodel"
               "${_package}/Data/com.apple.CoreML/weights/weight.bin"
-      COMMENT "Compiling the depth model ${name}")
-    add_custom_target(depth-model-${name} DEPENDS "${_compiled}/coremldata.bin")
-    add_dependencies(${PROJECT_NAME} depth-model-${name})
+      COMMENT "Compiling the model ${name}")
+    add_custom_target(model-${name} DEPENDS "${_compiled}/coremldata.bin")
+    add_dependencies(${PROJECT_NAME} model-${name})
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
       COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:${PROJECT_NAME}>/Resources/models"
       COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_bundled}"
       COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_compiled}" "${_bundled}"
-      COMMENT "Bundling the depth model ${name}")
+      COMMENT "Bundling the model ${name}")
   endfunction()
 
-  # Standard: Depth Anything V2 Small.
-  bundle_depth_model(DepthAnythingV2SmallF16 WARNING
-    "Depth model not found in models/. Run tools/fetch-depth-model.sh, or Depth Blur and Depth Key "
-    "load but pass the picture through.")
-  # Stable: Video Depth Anything Small, optional. Without it the Stable
-  # choice is greyed out.
-  bundle_depth_model(VideoDepthAnythingSmallF16 STATUS
-    "Stable depth model not found in models/. Run tools/fetch-stable-model.sh to build it, or the "
-    "Stable choice is greyed out.")
-  # Person: RobustVideoMatting MobileNetV3 (GPL-3.0), optional. Without it
-  # Person Key passes the picture through and says why.
-  bundle_depth_model(RobustVideoMattingMNV3F16 STATUS
+  # Person: RobustVideoMatting MobileNetV3 (GPL-3.0). Without it Person Key
+  # loads, passes the picture through and says why.
+  bundle_model(RobustVideoMattingMNV3F16 WARNING
     "Person model not found in models/. Run tools/fetch-person-model.sh to build it, or Person Key "
     "passes the picture through.")
 endif()

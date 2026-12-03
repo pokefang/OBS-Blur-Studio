@@ -1,5 +1,5 @@
 /*
- * Helpers shared by the headless depth tests: start libobs from OBS.app,
+ * Helpers for the headless tests: start libobs from OBS.app,
  * render a source the way OBS would, and save PNGs.
  */
 
@@ -344,7 +344,7 @@ static inline gs_texture_t *load_texture(const char *path, uint32_t *w, uint32_t
 	return tex;
 }
 
-/* Loads f000.png, f001.png, ... from `dir` (tools/depth-quality/make_seq.py)
+/* Loads f000.png, f001.png, ... from `dir` (tools/person-seg/make_person_seq.py)
  * into seq_data and registers the sequence source. Returns the frame count. */
 static inline int load_sequence(const char *dir)
 {
@@ -381,14 +381,6 @@ static inline void free_sequence(void)
 	seq_data.count = 0;
 }
 
-/* E2E_MODEL=stable runs the depth filters on the Stable model. */
-static inline void apply_model(obs_data_t *settings)
-{
-	const char *m = getenv("E2E_MODEL");
-	if (m && strcmp(m, "stable") == 0)
-		obs_data_set_int(settings, "depth_model", 1);
-}
-
 /* The plugin's log lines, stamped with the run and frame being played, so
  * a model load or handover can be placed in the sequence. */
 static const char *log_run __attribute__((unused)) = "setup";
@@ -414,28 +406,4 @@ static inline void print_status(const char *label, obs_source_t *filter)
 	obs_property_t *p = obs_properties_get(props, "status");
 	printf("  %s status: %s\n", label, p ? obs_property_description(p) : "(none)");
 	obs_properties_destroy(props);
-}
-
-/* Renders until the status line reports a time per depth map, so the
- * model `want` has loaded and run. A first Neural Engine compile on a busy Mac can
- * take minutes. Returns the seconds it took, or -1 after `limit` seconds. */
-static inline double wait_running(struct frame *fr, obs_source_t *src, obs_source_t *filter, const char *want,
-			   double limit)
-{
-	const uint64_t t0 = os_gettime_ns();
-	/* A model change takes effect on the next render. */
-	render_for(fr, src, 0.05);
-	for (;;) {
-		obs_properties_t *props = obs_source_properties(filter);
-		obs_property_t *p = obs_properties_get(props, "status");
-		const char *text = p ? obs_property_description(p) : "";
-		const bool running = strstr(text, "per depth map") != NULL && strstr(text, want) == text;
-		obs_properties_destroy(props);
-		const double s = (double)(os_gettime_ns() - t0) / 1e9;
-		if (running)
-			return s;
-		if (s > limit)
-			return -1.0;
-		render_for(fr, src, 0.25);
-	}
 }

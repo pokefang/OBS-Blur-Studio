@@ -20,8 +20,7 @@ void pb_depth_input_init(struct pb_depth_input *in, gs_effect_t *effect)
 	in->effect = effect;
 	in->p_image = gs_effect_get_param_by_name(effect, "image");
 	in->p_texel = gs_effect_get_param_by_name(effect, "texel");
-	in->model = PB_MODEL_DA2_SMALL;
-	in->smoothing = 0.6f;
+	in->model = PB_MODEL_PERSON;
 	pthread_mutex_init(&in->mutex, NULL);
 }
 
@@ -74,7 +73,6 @@ static void set_params(struct pb_depth_input *in, struct pb_depth_share *share)
 		return;
 	struct pb_depth_worker *w = pb_depth_share_worker(share);
 	const int id = pb_depth_share_consumer(share);
-	pb_depth_worker_set_params(w, id, in->smoothing, in->mode);
 	pb_depth_worker_set_matte(w, id, &in->lock, in->want_frame || in->history);
 }
 
@@ -106,22 +104,16 @@ const struct pb_depth_past *pb_depth_input_past(struct pb_depth_input *in, uint6
 	return best;
 }
 
-void pb_depth_input_configure(struct pb_depth_input *in, enum pb_depth_model_id model, enum pb_compute_units units,
-			      float smoothing, enum pb_focus_mode mode)
+void pb_depth_input_configure(struct pb_depth_input *in, enum pb_depth_model_id model, enum pb_compute_units units)
 {
-	/* Standard missing is reported by its worker failing, as before. */
-	const bool missing = model != PB_MODEL_DA2_SMALL && !pb_depth_model_installed(model);
-	/* Missing Stable falls back to Standard. A missing person model has no
-	 * stand-in: its worker fails and the filter passes the picture. */
-	if (missing && model == PB_MODEL_VDA_SMALL)
-		model = PB_MODEL_DA2_SMALL;
+	/* A missing model has no stand-in: its worker fails and the filter
+	 * passes the picture. */
+	const bool missing = !pb_depth_model_installed(model);
 
 	pthread_mutex_lock(&in->mutex);
 	in->model = model;
 	in->model_missing = missing;
 	in->units = pb_depth_model_units(model, units);
-	in->smoothing = smoothing;
-	in->mode = mode;
 	set_params(in, in->share);
 	set_params(in, in->pending);
 	pthread_mutex_unlock(&in->mutex);
@@ -202,10 +194,7 @@ bool pb_depth_input_ready(struct pb_depth_input *in, const void *key)
 		if (ps == PB_DEPTH_FAILED ||
 		    (ps == PB_DEPTH_READY &&
 		     (!fed || pb_depth_worker_maps(pw, pb_depth_share_consumer(in->pending)) >= 2))) {
-			blog(LOG_INFO, "[depth] Switched to the %s model%s",
-			     in->pending_model == PB_MODEL_VDA_SMALL ? "Stable"
-			     : in->pending_model == PB_MODEL_PERSON ? "person"
-								     : "Standard",
+			blog(LOG_INFO, "[depth] Switched to the new model%s",
 			     ps == PB_DEPTH_FAILED ? ", which failed to load" : "");
 			old = in->share;
 			in->share = in->pending;
@@ -327,13 +316,10 @@ void pb_depth_input_exchange(struct pb_depth_input *in, gs_texture_t *frame)
 		in->stage_next = (slot + 1) % PB_DEPTH_RING;
 	}
 
-	float focus;
 	struct pb_depth_extra extra = {.frame = in->want_frame || in->history ? in->frame_buf : NULL};
-	if (pb_depth_worker_fetch(worker, id, &in->seq, in->depth_buf, &focus, &in->depth_time, &extra)) {
+	if (pb_depth_worker_fetch(worker, id, &in->seq, in->depth_buf, &in->depth_time, &extra)) {
 		gs_texture_set_image(in->depth_tex, (const uint8_t *)in->depth_buf, in->dw * sizeof(uint16_t), false);
 		in->have_depth = true;
-		if (focus >= 0.0f)
-			in->auto_focus = focus;
 		if (extra.got_frame)
 			gs_texture_set_image(in->frame_tex, in->frame_buf, in->dw * 4, false);
 		in->have_frame = extra.got_frame;
@@ -409,23 +395,18 @@ static const char *units_name(enum pb_compute_units units)
 {
 	switch (units) {
 	case PB_COMPUTE_GPU:
-		return obs_module_text("DepthBlur.Compute.GPU");
+		return obs_module_text("Compute.GPU");
 	case PB_COMPUTE_ALL:
-		return obs_module_text("DepthBlur.Compute.Auto");
+		return obs_module_text("Compute.Auto");
 	case PB_COMPUTE_CPU:
 		return "CPU";
 	case PB_COMPUTE_NEURAL_ENGINE:
 	default:
-		return obs_module_text("DepthBlur.Compute.NeuralEngine");
+		return obs_module_text("Compute.NeuralEngine");
 	}
 }
 
-static const char *model_name(enum pb_depth_model_id model)
-{
-	return obs_module_text(model == PB_MODEL_VDA_SMALL ? "DepthBlur.Model.Stable" : "DepthBlur.Model.Standard");
-}
-
-static void person_status_text(char *buf, size_t size, const struct pb_depth_status *st)
+void pb_depth_status_text(char *buf, size_t size, const struct pb_depth_status *st)
 {
 	if (st->model_missing)
 		snprintf(buf, size, "%s", obs_module_text("PersonKey.Status.Missing"));
@@ -442,75 +423,6 @@ static void person_status_text(char *buf, size_t size, const struct pb_depth_sta
 		const size_t used = strlen(buf);
 		snprintf(buf + used, size - used, " %s", obs_module_text("PersonKey.Status.Shared"));
 	}
-}
-
-void pb_depth_status_text(char *buf, size_t size, const struct pb_depth_status *st)
-{
-	if (st->model == PB_MODEL_PERSON) {
-		person_status_text(buf, size, st);
-		return;
-	}
-	const char *name = model_name(st->model);
-	if (st->state == PB_DEPTH_FAILED)
-		snprintf(buf, size, "%s", obs_module_text("DepthBlur.Status.Failed"));
-	else if (st->state == PB_DEPTH_LOADING)
-		snprintf(buf, size, obs_module_text("DepthBlur.Status.Loading"), name);
-	else if (st->ms > 0.0f)
-		snprintf(buf, size, obs_module_text("DepthBlur.Status.Running"), name, units_name(st->units), st->ms,
-			 st->behind_ms);
-	else
-		snprintf(buf, size, obs_module_text("DepthBlur.Status.Ready"), name, units_name(st->units));
-
-	const char *extra[] = {
-		st->model_missing ? obs_module_text("DepthBlur.Status.StableMissing") : NULL,
-		st->users > 1 ? obs_module_text("DepthBlur.Status.Shared") : NULL,
-	};
-	for (size_t i = 0; i < OBS_COUNTOF(extra); i++) {
-		if (!extra[i])
-			continue;
-		const size_t used = strlen(buf);
-		snprintf(buf + used, size - used, " %s", extra[i]);
-	}
-}
-
-static bool model_modified(obs_properties_t *props, obs_property_t *p, obs_data_t *settings)
-{
-	UNUSED_PARAMETER(p);
-	const enum pb_depth_model_id model = (enum pb_depth_model_id)obs_data_get_int(settings, PB_S_MODEL);
-	/* The Stable model always runs on the GPU, so the choice would do
-	 * nothing. When it is missing, Standard runs and the choice counts. */
-	const bool fixed = model == PB_MODEL_VDA_SMALL && pb_depth_model_installed(model);
-	obs_property_set_visible(obs_properties_get(props, PB_S_COMPUTE), !fixed);
-	return true;
-}
-
-void pb_depth_add_model_properties(obs_properties_t *props, const char *compute_description)
-{
-	obs_property_t *p = obs_properties_add_list(props, PB_S_MODEL, obs_module_text("DepthBlur.Model"),
-						    OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
-	obs_property_list_add_int(p, obs_module_text("DepthBlur.Model.Standard"), PB_MODEL_DA2_SMALL);
-	const bool stable = pb_depth_model_installed(PB_MODEL_VDA_SMALL);
-	const size_t item =
-		obs_property_list_add_int(p,
-					  obs_module_text(stable ? "DepthBlur.Model.StableGPU"
-								 : "DepthBlur.Model.StableMissing"),
-					  PB_MODEL_VDA_SMALL);
-	obs_property_list_item_disable(p, item, !stable);
-	obs_property_set_long_description(p, obs_module_text("DepthBlur.Model.Description"));
-	obs_property_set_modified_callback(p, model_modified);
-
-	p = obs_properties_add_list(props, PB_S_COMPUTE, obs_module_text("DepthBlur.Compute"), OBS_COMBO_TYPE_LIST,
-				    OBS_COMBO_FORMAT_INT);
-	obs_property_list_add_int(p, obs_module_text("DepthBlur.Compute.NeuralEngine"), PB_COMPUTE_NEURAL_ENGINE);
-	obs_property_list_add_int(p, obs_module_text("DepthBlur.Compute.GPU"), PB_COMPUTE_GPU);
-	obs_property_list_add_int(p, obs_module_text("DepthBlur.Compute.Auto"), PB_COMPUTE_ALL);
-	obs_property_set_long_description(p, compute_description);
-}
-
-void pb_depth_model_defaults(obs_data_t *settings)
-{
-	obs_data_set_default_int(settings, PB_S_MODEL, PB_MODEL_DA2_SMALL);
-	obs_data_set_default_int(settings, PB_S_COMPUTE, PB_COMPUTE_NEURAL_ENGINE);
 }
 
 /* Renders the filter's input to a texture. */

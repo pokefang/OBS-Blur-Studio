@@ -57,10 +57,12 @@ The next build compiles the model into the bundle. The script needs Python 3.9 t
 
 ## Tests
 
-Each needs an obs-studio checkout (the shader check also needs `libobs-opengl` and `deps/glad` in it, and `brew install glslang`); the headless tests need `/Applications/OBS.app` and a built plugin.
+The shader check needs glslang and two more folders of the obs-studio checkout; the headless tests need `/Applications/OBS.app` and a built plugin.
 
 ```sh
 # Shaders: parses each effect as OBS does and compiles it as GLSL and HLSL
+brew install glslang
+git -C ~/src/obs-studio sparse-checkout add libobs-opengl deps/glad
 tools/effect-check/check.sh ~/src/obs-studio
 
 # Subject lock unit test (no libobs)

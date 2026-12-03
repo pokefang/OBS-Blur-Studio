@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(obs-power-blur VERSION 0.1.0 LANGUAGES C)
+project(obs-fang-effects VERSION 0.1.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -177,7 +177,7 @@ if(APPLE)
     BUNDLE TRUE
     BUNDLE_EXTENSION plugin
     MACOSX_BUNDLE_BUNDLE_NAME "${PROJECT_NAME}"
-    MACOSX_BUNDLE_GUI_IDENTIFIER "com.designbuff.obs-power-blur"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "com.designbuff.obs-fang-effects"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
 

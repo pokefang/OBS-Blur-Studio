@@ -136,7 +136,7 @@ void pb_delay_observe(struct pb_frame_delay *d, uint64_t t, uint64_t matte_time,
 			int f = sorted[(int)(SETTLE_SHARE * (SETTLE_FRAMES - 1))];
 			d->frames = f < 1 ? 1 : (f > PB_DELAY_MAX ? PB_DELAY_MAX : f);
 			d->window = d->misses = 0;
-			blog(LOG_INFO, "[depth] Holding the picture back %d frames to line it up with the matte",
+			blog(LOG_INFO, "[fang-effects] Holding the picture back %d frames to line it up with the matte",
 			     d->frames);
 		}
 		return;
@@ -152,7 +152,7 @@ void pb_delay_observe(struct pb_frame_delay *d, uint64_t t, uint64_t matte_time,
 		return;
 	if (d->misses > MISS_LIMIT && d->frames < PB_DELAY_MAX) {
 		d->frames++;
-		blog(LOG_INFO, "[depth] Holding the picture back %d frames to line it up with the matte", d->frames);
+		blog(LOG_INFO, "[fang-effects] Holding the picture back %d frames to line it up with the matte", d->frames);
 	}
 	d->window = d->misses = 0;
 }

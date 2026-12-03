@@ -194,7 +194,7 @@ bool pb_depth_input_ready(struct pb_depth_input *in, const void *key)
 		if (ps == PB_DEPTH_FAILED ||
 		    (ps == PB_DEPTH_READY &&
 		     (!fed || pb_depth_worker_maps(pw, pb_depth_share_consumer(in->pending)) >= 2))) {
-			blog(LOG_INFO, "[depth] Switched to the new model%s",
+			blog(LOG_INFO, "[fang-effects] Switched to the new model%s",
 			     ps == PB_DEPTH_FAILED ? ", which failed to load" : "");
 			old = in->share;
 			in->share = in->pending;
@@ -331,7 +331,7 @@ void pb_depth_input_exchange(struct pb_depth_input *in, gs_texture_t *frame)
 		if (frame_time - in->timing_logged > 5000000000ULL) {
 			in->timing_logged = frame_time;
 			blog(LOG_DEBUG,
-			     "[depth] timing: frame %.0f ms old when the model starts, model %.0f ms, "
+			     "[fang-effects] timing: frame %.0f ms old when the model starts, model %.0f ms, "
 			     "depth shown %.0f ms behind",
 			     pb_depth_worker_start_age_ms(worker), pb_depth_worker_ms(worker), behind);
 		}

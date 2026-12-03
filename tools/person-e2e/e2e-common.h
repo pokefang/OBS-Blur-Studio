@@ -142,7 +142,7 @@ static inline bool start_obs(const char *plugin, const char *out)
 	}
 
 	return load_module(OBS_APP "/Contents/PlugIns/image-source.plugin", "image-source") &&
-	       load_module(plugin, "obs-power-blur");
+	       load_module(plugin, "obs-fang-effects");
 }
 
 static inline void frame_init(struct frame *fr, uint32_t w, uint32_t h)
@@ -392,8 +392,8 @@ static inline void log_handler(int lvl, const char *msg, va_list args, void *par
 	UNUSED_PARAMETER(param);
 	char line[1024];
 	vsnprintf(line, sizeof(line), msg, args);
-	/* Warnings and errors, and the plugin's depth lines (debug ones too). */
-	if (lvl > LOG_WARNING && strncmp(line, "[depth", 6) != 0)
+	/* Warnings and errors, and the plugin's own lines (debug ones too). */
+	if (lvl > LOG_WARNING && strncmp(line, "[fang-effects]", 14) != 0)
 		return;
 	printf("  [%7.2f s, %s frame %3ld] %s\n", (double)(os_gettime_ns() - log_t0) / 1e9, log_run,
 	       os_atomic_load_long(&log_frame), line);

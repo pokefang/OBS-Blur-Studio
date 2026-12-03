@@ -86,7 +86,7 @@ struct pb_depth_share *pb_depth_share_acquire(const void *key, enum pb_depth_mod
 	s->entry = e;
 	s->consumer = pb_depth_worker_add_consumer(e->worker);
 	if (e->users > 1)
-		blog(LOG_INFO, "[depth] %d filters share one model on a source", e->users);
+		blog(LOG_INFO, "[fang-effects] %d filters share one model on a source", e->users);
 	pthread_mutex_unlock(&hub_mutex);
 	return s;
 }
@@ -107,7 +107,7 @@ static struct wind_down *winding;
 static void *wind_down(void *param)
 {
 	struct wind_down *wd = param;
-	os_set_thread_name("power-blur: depth wind down");
+	os_set_thread_name("fang-effects: depth wind down");
 	pb_depth_worker_destroy(wd->worker);
 	os_atomic_set_long(&wd->done, 1);
 	return NULL;

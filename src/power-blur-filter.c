@@ -587,7 +587,7 @@ static void *pb_create(obs_data_t *settings, obs_source_t *context)
 	obs_leave_graphics();
 
 	if (!f->effect) {
-		blog(LOG_ERROR, "[power-blur] Could not load %s: %s", path ? path : "(missing path)",
+		blog(LOG_ERROR, "[fang-effects] Could not load %s: %s", path ? path : "(missing path)",
 		     errors ? errors : "unknown error");
 		bfree(errors);
 		bfree(path);

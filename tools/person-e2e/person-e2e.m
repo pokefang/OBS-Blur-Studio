@@ -1,11 +1,11 @@
 /*
  * Headless tests of the Power Key, without the OBS app.
  *
- *   tools/person-e2e/run.sh build/obs-power-blur.plugin image.png out_dir load
- *   tools/person-e2e/run.sh build/obs-power-blur.plugin image.png out_dir still
- *   tools/person-e2e/run.sh build/obs-power-blur.plugin image.png out_dir lag sequence_dir
- *   tools/person-e2e/run.sh build/obs-power-blur.plugin image.png out_dir contain sequence_dir
- *   tools/person-e2e/run.sh build/obs-power-blur.plugin image.png out_dir align sequence_dir
+ *   tools/person-e2e/run.sh build/obs-fang-effects.plugin image.png out_dir load
+ *   tools/person-e2e/run.sh build/obs-fang-effects.plugin image.png out_dir still
+ *   tools/person-e2e/run.sh build/obs-fang-effects.plugin image.png out_dir lag sequence_dir
+ *   tools/person-e2e/run.sh build/obs-fang-effects.plugin image.png out_dir contain sequence_dir
+ *   tools/person-e2e/run.sh build/obs-fang-effects.plugin image.png out_dir align sequence_dir
  *
  * load: checks the filters the plugin registers (Power Blur and the Person
  *   Key, and not the removed depth filters), and that settings saved by
@@ -547,7 +547,7 @@ int main(int argc, char **argv)
 {
 	@autoreleasepool {
 		if (argc < 5) {
-			fprintf(stderr, "usage: %s obs-power-blur.plugin image out_dir load|still|lag|contain|align [sequence_dir]\n",
+			fprintf(stderr, "usage: %s obs-fang-effects.plugin image out_dir load|still|lag|contain|align [sequence_dir]\n",
 				argv[0]);
 			return 2;
 		}

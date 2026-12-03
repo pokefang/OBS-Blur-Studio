@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the Power Key through libobs without the OBS app.
 #
-#   tools/person-e2e/run.sh /path/to/build/obs-power-blur.plugin image.png out_dir load|still|lag|contain|align [seq_dir]
+#   tools/person-e2e/run.sh /path/to/build/obs-fang-effects.plugin image.png out_dir load|still|lag|contain|align [seq_dir]
 #
 # See person-e2e.m for what each test saves and prints.
 #

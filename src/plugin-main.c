@@ -20,16 +20,21 @@
 #endif
 
 OBS_DECLARE_MODULE()
-OBS_MODULE_USE_DEFAULT_LOCALE("obs-power-blur", "en-US")
+OBS_MODULE_USE_DEFAULT_LOCALE("obs-fang-effects", "en-US")
 
 extern struct obs_source_info power_blur_filter;
 #ifdef __APPLE__
 extern struct obs_source_info person_key_filter;
 #endif
 
+MODULE_EXPORT const char *obs_module_name(void)
+{
+	return "OBS Fang Effects";
+}
+
 MODULE_EXPORT const char *obs_module_description(void)
 {
-	return obs_module_text("PowerBlur");
+	return obs_module_text("FangEffects.Description");
 }
 
 bool obs_module_load(void)
@@ -40,7 +45,7 @@ bool obs_module_load(void)
 	obs_register_source(&person_key_filter);
 #endif
 	pb_live_state_init();
-	blog(LOG_INFO, "[power-blur] loaded version %s", PLUGIN_VERSION);
+	blog(LOG_INFO, "[fang-effects] loaded version %s", PLUGIN_VERSION);
 	return true;
 }
 

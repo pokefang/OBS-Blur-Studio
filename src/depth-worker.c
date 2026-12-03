@@ -207,7 +207,7 @@ static bool tracking_wanted(struct pb_depth_worker *w)
 static void *track_thread(void *data)
 {
 	struct pb_depth_worker *w = data;
-	os_set_thread_name("power-blur: person tracker");
+	os_set_thread_name("fang-effects: person tracker");
 
 	struct pb_tracker *tracker = pb_tracker_create();
 	const size_t bytes = (size_t)w->width * w->height * 4;
@@ -280,13 +280,13 @@ static void thumbnail(const uint8_t *bgra, uint32_t w, uint32_t h, float *thumb)
 static void *worker_thread(void *data)
 {
 	struct pb_depth_worker *w = data;
-	os_set_thread_name("power-blur: depth");
+	os_set_thread_name("fang-effects: depth");
 
 	char err[512] = {0};
 	struct pb_depth_model *model =
 		w->model_path ? pb_depth_model_create(w->model_path, w->units, err, sizeof(err)) : NULL;
 	if (!model) {
-		blog(LOG_WARNING, "[depth] Could not load the model %s: %s",
+		blog(LOG_WARNING, "[fang-effects] Could not load the model %s: %s",
 		     w->model_path ? w->model_path : "(not installed)",
 		     w->model_path ? err : "run its fetch script in tools/ and rebuild");
 		os_atomic_set_long(&w->state, PB_DEPTH_FAILED);
@@ -320,7 +320,7 @@ static void *worker_thread(void *data)
 		units = "GPU";
 	else if (w->units == PB_COMPUTE_NEURAL_ENGINE)
 		units = "Neural Engine";
-	blog(LOG_INFO, "[depth] Model %s loaded (%ux%u, %s)", name ? name + 1 : w->model_path, mw, mh, units);
+	blog(LOG_INFO, "[fang-effects] Model %s loaded (%ux%u, %s)", name ? name + 1 : w->model_path, mw, mh, units);
 
 	float avg_ms = 0.0f, avg_age = -1.0f;
 	uint64_t last_start = 0;
@@ -358,7 +358,7 @@ static void *worker_thread(void *data)
 			if (diff / (THUMB_W * THUMB_H) > CUT_LEVEL) {
 				pb_depth_model_reset(model);
 				cut = true;
-				blog(LOG_DEBUG, "[depth] Scene cut (change %.3f): new matte sequence",
+				blog(LOG_DEBUG, "[fang-effects] Scene cut (change %.3f): new matte sequence",
 				     diff / (THUMB_W * THUMB_H));
 			}
 		}

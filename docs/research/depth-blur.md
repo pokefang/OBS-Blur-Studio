@@ -38,4 +38,4 @@ Prototype with **Depth Anything V2 Small** as Apple's Core ML fp16 model, called
    - DA V2 Small re-exported at 364x280: 10.8 ms, 1.6x more flicker, softer edges. A possible "Fast" option.
    - DA V2 Small at 252x196: 3.7 ms but unreliable layout. Not shippable.
 3. Windows path: ONNX Runtime with DirectML, same Small weights. Check the ONNX mirror's license.
-4. The plugin was GPL-2.0 when this was written; it is now GPL-3.0-or-later (RobustVideoMatting, used by Person Key, is GPL-3.0).
+4. The plugin was GPL-2.0 when this was written; it is now GPL-3.0-or-later (RobustVideoMatting, used by Power Key, is GPL-3.0).

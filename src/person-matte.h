@@ -46,7 +46,7 @@ struct pb_person_matte {
 	gs_texrender_t *matte;    /* full resolution, R16F */
 };
 
-/* `effect` is depth.effect. Graphics context. */
+/* `effect` is person-key.effect. Graphics context. */
 void pb_person_matte_init(struct pb_person_matte *pm, gs_effect_t *effect);
 void pb_person_matte_free(struct pb_person_matte *pm);
 

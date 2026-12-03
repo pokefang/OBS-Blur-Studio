@@ -228,28 +228,6 @@ bool pb_depth_input_ready(struct pb_depth_input *in, const void *key)
 	return in->prep_tr && ensure_depth_resources(in, dw, dh);
 }
 
-void pb_depth_input_leave(struct pb_depth_input *in)
-{
-	pthread_mutex_lock(&in->mutex);
-	struct pb_depth_share *old = in->share, *old_pending = in->pending;
-	in->share = NULL;
-	in->pending = NULL;
-	in->key = NULL;
-	in->seq = 0;
-	in->have_depth = false;
-	in->have_frame = false;
-	in->centre_valid = false;
-	clear_past(in);
-	/* A frame staged before leaving is long stale when the next worker
-	 * starts: drop it, so the new model's first frame is a fresh one. */
-	for (size_t i = 0; i < PB_DEPTH_RING; i++)
-		in->staged[i] = false;
-	in->stage_next = 0;
-	pthread_mutex_unlock(&in->mutex);
-	pb_depth_share_release(old, false);
-	pb_depth_share_release(old_pending, false);
-}
-
 /* Scales `frame` to the model input. Sets its own parameters, since libobs
  * clears them all when a technique ends. */
 static gs_texture_t *prep(struct pb_depth_input *in, gs_texture_t *frame)

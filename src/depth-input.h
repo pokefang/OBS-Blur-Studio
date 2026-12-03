@@ -127,9 +127,6 @@ void pb_depth_input_keep_history(struct pb_depth_input *in, bool keep);
  * `time` (within half a frame), or NULL when there is none. */
 const struct pb_depth_past *pb_depth_input_past(struct pb_depth_input *in, uint64_t time);
 
-/* Render thread. Leaves the worker without waiting (it stops on its own
- * thread if this was the last user); the next ready() joins again. */
-void pb_depth_input_leave(struct pb_depth_input *in);
 
 /* Render thread. Joins the worker for `key` (the parent source) if needed
  * and returns true once the model is loaded and the depth resources exist. */

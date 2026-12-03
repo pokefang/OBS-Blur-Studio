@@ -5,8 +5,8 @@
 #
 # Builds the Power Key model on this Mac: RobustVideoMatting MobileNetV3,
 # converted to a Core ML ML Program at 512x288 with no refiner, fp16, saved
-# as models/RobustVideoMattingMNV3F16.mlpackage (git ignores models/). The
-# next build bundles it, and the Power Key filter works.
+# as models/RobustVideoMattingMNV3F16.mlpackage (git ignores models/). Run
+# CMake again and rebuild to bundle it, and the Power Key filter works.
 #
 #   tools/fetch-person-model.sh
 #
@@ -94,4 +94,4 @@ fi
 mkdir -p "$ROOT/models"
 rm -rf "$DEST"
 mv "$TMP/$PKG" "$DEST"
-echo "Saved $DEST. Rebuild the plugin to bundle it."
+echo "Saved $DEST. Run cmake again (cmake -S . -B build ...) and rebuild to bundle it."

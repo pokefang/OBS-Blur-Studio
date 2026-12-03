@@ -86,8 +86,8 @@ if(APPLE)
   # Person: RobustVideoMatting MobileNetV3 (GPL-3.0). Without it Power Key
   # loads, passes the picture through and says why.
   bundle_model(RobustVideoMattingMNV3F16 WARNING
-    "Person model not found in models/. Run tools/fetch-person-model.sh to build it, or Power Key "
-    "passes the picture through.")
+    "Person model not found in models/. Run tools/fetch-person-model.sh to build it, then run "
+    "CMake again. Without it Power Key passes the picture through.")
 endif()
 
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")

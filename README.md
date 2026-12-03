@@ -50,10 +50,11 @@ Power Key needs the [RobustVideoMatting](https://github.com/PeterL1n/RobustVideo
 
 ```sh
 tools/fetch-person-model.sh
+cmake -S . -B build -DOBS_SOURCE_DIR=$HOME/src/obs-studio
 cmake --build build
 ```
 
-The next build compiles the model into the bundle. The script needs Python 3.9 to 3.12; its first run makes a virtual environment with torch and coremltools in `models/.venv-stable` (about 1 GB). Set `PY=/path/to/python` to use a Python that already has them (versions in `tools/person-model/requirements.txt`), and `RVM_WEIGHTS=` and `RVM_SRC=` to reuse files you already downloaded. Without the model the build still works (CMake warns), and Power Key passes the picture through and says why.
+CMake looks for the model when it configures, so run it again as above; the build then compiles the model into the bundle. The script needs Python 3.9 to 3.12; its first run makes a virtual environment with torch and coremltools in `models/.venv-stable` (about 1 GB). Set `PY=/path/to/python` to use a Python that already has them (versions in `tools/person-model/requirements.txt`), and `RVM_WEIGHTS=` and `RVM_SRC=` to reuse files you already downloaded. Without the model the build still works (CMake warns), and Power Key passes the picture through and says why.
 
 ## Tests
 

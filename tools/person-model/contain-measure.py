@@ -1,3 +1,7 @@
+# OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+# GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Scores Power Key mattes on a make_contain_seq.py sequence.
 #   python contain-measure.py seqdir resdir [resdir ...] [--sheet out.png]
 # --sheet also saves a contact sheet: for each distractor, a frame with it

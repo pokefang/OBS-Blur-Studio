@@ -1,4 +1,8 @@
 /*
+ * OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+ * GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
  * Helpers for the headless tests: start libobs from OBS.app,
  * render a source the way OBS would, and save PNGs.
  */

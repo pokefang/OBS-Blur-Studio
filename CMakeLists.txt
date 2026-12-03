@@ -1,3 +1,7 @@
+# OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+# GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 cmake_minimum_required(VERSION 3.22)
 
 project(obs-fang-effects VERSION 0.1.0 LANGUAGES C)

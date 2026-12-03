@@ -1,3 +1,7 @@
+# OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+# GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Exports RobustVideoMatting (MobileNetV3) to a Core ML ML Program, fp16.
 #   python export_rvm.py rvm_repo_dir rvm_mobilenetv3.pth W H ratio out.mlpackage
 # ratio < 1: full size in, RVM's own deep guided filter, full size alpha out.

@@ -1,3 +1,7 @@
+# OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+# GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # One mid-move frame over green, per live run: the mask as shown, and with
 # gf-x (guided filter coefficients fit on the mask's own frame, applied to
 # the shown frame). Red outline: where the person really is.

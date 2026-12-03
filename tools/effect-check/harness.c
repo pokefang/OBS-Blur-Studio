@@ -1,5 +1,9 @@
 /*
- * Effect check harness for Power Blur.
+ * OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+ * GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Effect check harness for the OBS Fang Effects shaders.
  *
  * Runs a .effect file through the real libobs effect parser and the real
  * OpenGL shader translator from an obs-studio source checkout, without a GPU

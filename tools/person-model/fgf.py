@@ -1,3 +1,7 @@
+# OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+# GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Fast guided filter: refine a low res mask against the full res frame.
 #   python fgf.py frame.png mask.png native_w native_h out.png [r eps [colour]]
 # Coefficients are fit at the mask's native size, upsampled, and applied to

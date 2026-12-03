@@ -1,3 +1,7 @@
+# OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+# GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # How well the cutout lines up with the picture it is shown on, and how
 # far that picture is held back, from tools/headless-test/headless-test.m align.
 #   python align-measure.py seqdir resdir [resdir ...]

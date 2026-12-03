@@ -1,3 +1,7 @@
+# OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+# GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Lag, stability and agreement for segbench output, all at 640x360.
 #   python measure.py seqdir resdir [resdir ...]
 # Each resdir holds masks_640x360.u8 (one mask per displayed frame) and, for

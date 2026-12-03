@@ -1,0 +1,61 @@
+OBS Fang Effects: additional terms under GPL-3.0 section 7
+==========================================================
+
+OBS Fang Effects
+Copyright (C) 2026 Design Buff LLC
+https://github.com/pokefang/OBS-Fang-Effects
+
+OBS Fang Effects is free software. You can redistribute it and modify it
+under the terms of the GNU General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option)
+any later version. The full license is in COPYING.
+
+As section 7 of that license allows, Design Buff LLC adds the two terms
+below to the material it wrote in this project. They are part of the
+license of that material and of every work based on it. Under section 7
+they are not "further restrictions", so they may not be removed. Code
+from other projects (see NOTICE) keeps only its own license.
+
+
+1. Attribution (section 7(b))
+
+If you convey this work, or a work based on it, in source or binary form:
+
+  a. Keep every copyright notice, every license notice and every pointer to
+     this file in the source files, and keep the files COPYING, NOTICE and
+     ADDITIONAL-TERMS with it.
+
+  b. Keep this attribution notice in the documentation that comes with it
+     (for example its README), and in its Appropriate Legal Notices, which
+     is any About, credits or license screen it shows:
+
+         Based on OBS Fang Effects by Design Buff LLC,
+         https://github.com/pokefang/OBS-Fang-Effects
+
+We also ask, without making it a condition, that any page or listing that
+describes or offers a modified version carries the same line.
+
+
+2. Project name (sections 7(c) and 7(e))
+
+  a. This license grants no right to use the names "OBS Fang Effects" or
+     "Fang Effects", or any logo or mark of Design Buff LLC, under trademark
+     law or otherwise, except to state where a work came from, as the
+     attribution notice above does.
+
+  b. A modified version must not be called "OBS Fang Effects" or "Fang
+     Effects", or by a name that could be mistaken for either, and must not
+     say or suggest that it is the original or that Design Buff LLC made or
+     endorses it. Give it a different name in its title, its plugin and
+     bundle names and identifiers, and anything it shows to users.
+
+
+What these terms do not change
+
+Everything else is the GNU General Public License. Anyone may use, study,
+change and share this work as that license allows. Whoever conveys a binary
+must also offer its complete corresponding source, under the same license
+and these terms.
+
+This program comes WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See COPYING.

@@ -1,4 +1,8 @@
 #!/bin/bash
+# OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+# GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Checks data/effects/*.effect without running OBS.
 #
 #   tools/effect-check/check.sh /path/to/obs-studio

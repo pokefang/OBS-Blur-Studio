@@ -1,4 +1,8 @@
 #!/bin/bash
+# OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+# GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Loads the plugin into libobs without the OBS app and tests Power Blur and
 # Power Key headless.
 #

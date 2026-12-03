@@ -1,3 +1,7 @@
+# OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+# GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Containment sequence: the person holds still on the left while a
 # distractor off to the side moves in until it touches them, holds, and
 # moves away again. Two distractors, one after the other:

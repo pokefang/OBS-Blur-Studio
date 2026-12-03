@@ -1,4 +1,8 @@
 #!/bin/bash
+# OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+# GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Builds the Power Key model on this Mac: RobustVideoMatting MobileNetV3,
 # converted to a Core ML ML Program at 512x288 with no refiner, fp16, saved
 # as models/RobustVideoMattingMNV3F16.mlpackage (git ignores models/). The

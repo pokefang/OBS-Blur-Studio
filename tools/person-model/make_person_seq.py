@@ -1,3 +1,7 @@
+# OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+# GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Moving person sequence from one webcam still and its best matte.
 #   python make_person_seq.py still.png matte.png outdir [W H] [speed]
 # The person is cut out with the matte, the hole is inpainted to make the

@@ -1,3 +1,7 @@
+# OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+# GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Side by side per candidate: matte | result over solid colour | zoom of result.
 # python sheet.py image.png out.png zoom_x,zoom_y,zoom_w name=matte.png ...
 import sys, cv2, numpy as np

@@ -1,4 +1,8 @@
 /*
+ * OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+ * GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
  * Unit test of the subject lock (src/subject-lock.c), no libobs.
  *
  *   tools/subject-lock-test/run.sh

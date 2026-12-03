@@ -1,4 +1,8 @@
 /*
+ * OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+ * GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
  * Headless tests of OBS Fang Effects (Power Blur and Power Key), without the
  * OBS app.
  *

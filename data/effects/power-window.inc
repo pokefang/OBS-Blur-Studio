@@ -1,3 +1,7 @@
+// OBS Fang Effects. Copyright (C) 2026 Design Buff LLC.
+// GPL-3.0-or-later with the additional terms in ADDITIONAL-TERMS.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
 // Power window shape, shared by Power Blur (power-blur.effect) and the
 // Power Key's safety box (power-key.effect): a rectangle with rounded corners
 // or an ellipse, rotated, with Resolve style inner and outer feather. All

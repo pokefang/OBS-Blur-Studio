@@ -1,0 +1,40 @@
+OBS Fang Effects
+Copyright (C) 2026 Design Buff LLC
+https://github.com/pokefang/OBS-Fang-Effects
+
+Licensed under the GNU General Public License, version 3 or (at your
+option) any later version (COPYING), with additional terms under its
+section 7 (ADDITIONAL-TERMS): keep this notice and the attribution, and
+give a modified version a different name.
+
+Attribution notice to keep (see ADDITIONAL-TERMS):
+
+    Based on OBS Fang Effects by Design Buff LLC,
+    https://github.com/pokefang/OBS-Fang-Effects
+
+OBS Fang Effects is an independent plugin for OBS Studio. It is not
+affiliated with or endorsed by the OBS Project.
+
+
+Third-party work
+----------------
+
+OBS Studio
+  https://github.com/obsproject/obs-studio
+  GPL-2.0-or-later. Copyright (C) Lain Bailey and the OBS Studio
+  contributors. Parts of src/scene-items.c follow render_item(),
+  render_item_texture() and calculate_bounds_data() in libobs/obs-scene.c.
+  The plugin is built against the libobs headers and links to libobs at
+  run time. GPL-2.0-or-later allows use under GPL-3.0-or-later.
+
+RobustVideoMatting (MobileNetV3)
+  https://github.com/PeterL1n/RobustVideoMatting
+  GPL-3.0. The person matting model behind Power Key. Its weights and
+  source are not in this repository: tools/fetch-person-model.sh downloads
+  the official v1.0.0 weights and the pinned source from the authors and
+  converts them on your Mac, and the build bundles the converted model.
+  A bundle that contains the model is conveyed under GPL-3.0 as a whole.
+
+Apple Vision, Core ML, Core Video, Accelerate and Foundation
+  macOS system frameworks, used by Power Key for face and body detection
+  and to run the model. They ship with macOS and are not distributed here.

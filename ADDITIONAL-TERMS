@@ -25,9 +25,10 @@ If you convey this work, or a work based on it, in source or binary form:
      this file in the source files, and keep the files COPYING, NOTICE and
      ADDITIONAL-TERMS with it.
 
-  b. Keep this attribution notice in the documentation that comes with it
-     (for example its README), and in its Appropriate Legal Notices, which
-     is any About, credits or license screen it shows:
+  b. Keep this attribution notice wherever it appears in this material
+     (the README, NOTICE and source file headers), and in the Appropriate
+     Legal Notices that the work shows, as section 0 of the license
+     defines them:
 
          Based on OBS Fang Effects by Design Buff LLC,
          https://github.com/pokefang/OBS-Fang-Effects
@@ -46,8 +47,9 @@ describes or offers a modified version carries the same line.
   b. A modified version must not be called "OBS Fang Effects" or "Fang
      Effects", or by a name that could be mistaken for either, and must not
      say or suggest that it is the original or that Design Buff LLC made or
-     endorses it. Give it a different name in its title, its plugin and
-     bundle names and identifiers, and anything it shows to users.
+     endorses it. Give it a different name in its title, its plugin module
+     and bundle names, and anything it shows to users. Filter ids and
+     setting keys may stay as they are.
 
 
 What these terms do not change

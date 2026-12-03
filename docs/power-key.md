@@ -63,7 +63,7 @@ Measured on an Apple M4, OpenGL, through libobs (`tools/headless-test/run.sh ...
 | Power Key, Keep only the person without the zone | 1.95 to 1.98 frames | 2 to 3, 2 to 3 |
 | Power Key, Faster edges | 0.79 to 0.85 frames | 2, 2 |
 
-Ranges are over separate runs, each figure the lower and higher of the right and left moves. The test renders once per tick of OBS's video thread, as OBS does; an earlier version paced itself on its own clock, drifted against the video frame time, and measured 2 or 3 frames at random. Render thread time per frame stayed under 14 ms (median about 1 ms) in these runs.
+Ranges are over separate runs, each figure the lower and higher of the right and left moves. The test renders once per tick of OBS's video thread, as OBS does; an earlier version paced itself on its own clock, drifted against the video frame time, and measured 2 or 3 frames at random. Render thread time per frame was about 1 ms (median), with occasional worst frames of 7 to 23 ms across runs, under the 50 ms limit.
 
 Containment (`tools/headless-test/run.sh ... contain`, a `tools/person-model/make_contain_seq.py` sequence: you hold still while a smaller copy of your head and shoulders, then a tall patch of your own skin and shirt texture, slides in from the side until it touches you, holds, and slides away; `tools/person-model/contain-measure.py`). Matte on the distractor while it is away from you, and on you:
 
@@ -91,7 +91,7 @@ Measured through libobs on an Apple M4 (`tools/headless-test/run.sh ... align <s
 | Power Key, Line up on, hand speed (1080 px a second) | 2 frames | 0.00 frames |
 | Power Key, Line up off, hand speed | 0 frames | 2.00 to 2.01 frames |
 
-In each run 1 to 5 of about 236 frames measured a frame more or less of delay, with or without the option (the test's own timing). Render thread time stayed under 7 ms per frame with the option on.
+In each run 1 to 5 of about 236 frames measured a frame more or less of delay, with or without the option (the test's own timing). Render thread time stayed under 10 ms per frame with the option on.
 
 ## Limits
 

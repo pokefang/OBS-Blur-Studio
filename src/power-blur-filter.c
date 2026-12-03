@@ -406,15 +406,13 @@ static float outline_visibility(const struct power_blur *f, obs_source_t *parent
 		return 0.0f;
 
 	/* Only after a real change: an open settings window alone does not
-	 * count as adjusting. Once touched, it stays while the settings are
-	 * open and goes the moment they close. */
+	 * count as adjusting. It fades after a short pause and goes the
+	 * moment the settings close. */
 	long long last = f->changed_ns;
 	if (last <= 0)
 		return 0.0f;
 	if (f->shared->closed_ns >= last)
 		return 0.0f;
-	if (os_atomic_load_long(&f->shared->open_views) > 0)
-		return 1.0f;
 
 	uint64_t now = os_gettime_ns();
 	if (now <= (uint64_t)last)

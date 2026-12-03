@@ -45,22 +45,31 @@ void pb_window_add_properties(obs_properties_t *props)
 	obs_property_float_set_suffix(p, "%");
 	p = obs_properties_add_float_slider(props, PB_S_HEIGHT, T_("PowerBlur.Height"), 0.0, 200.0, 0.1);
 	obs_property_float_set_suffix(p, "%");
-	p = obs_properties_add_float_slider(props, PB_S_ROTATION, T_("PowerBlur.Rotation"), -180.0, 180.0, 0.5);
+	p = obs_properties_add_float_slider(props, PB_S_FEATHER_OUT, T_("PowerBlur.FeatherOuter"), 0.0, 50.0, 0.1);
+	obs_property_float_set_suffix(p, "%");
+	obs_property_set_long_description(p, T_("PowerBlur.FeatherOuter.Description"));
+}
+
+void pb_window_add_advanced(obs_properties_t *props)
+{
+	obs_property_t *p =
+		obs_properties_add_float_slider(props, PB_S_ROTATION, T_("PowerBlur.Rotation"), -180.0, 180.0, 0.5);
 	obs_property_float_set_suffix(p, "°");
 	p = obs_properties_add_float_slider(props, PB_S_ROUNDNESS, T_("PowerBlur.Roundness"), 0.0, 100.0, 1.0);
 	obs_property_float_set_suffix(p, "%");
 	p = obs_properties_add_float_slider(props, PB_S_FEATHER_IN, T_("PowerBlur.FeatherInner"), 0.0, 50.0, 0.1);
 	obs_property_float_set_suffix(p, "%");
-	obs_property_set_long_description(p, T_("PowerBlur.Feather.Description"));
-	p = obs_properties_add_float_slider(props, PB_S_FEATHER_OUT, T_("PowerBlur.FeatherOuter"), 0.0, 50.0, 0.1);
-	obs_property_float_set_suffix(p, "%");
-	obs_property_set_long_description(p, T_("PowerBlur.Feather.Description"));
+	obs_property_set_long_description(p, T_("PowerBlur.FeatherInner.Description"));
 }
 
-void pb_window_refresh(obs_properties_t *props, obs_data_t *settings)
+void pb_window_refresh(obs_properties_t *props, obs_data_t *settings, bool on)
 {
+	static const char *keys[] = {PB_S_SHAPE,  PB_S_CENTER_X, PB_S_CENTER_Y,  PB_S_WIDTH,     PB_S_HEIGHT,
+				     PB_S_ROTATION, PB_S_FEATHER_IN, PB_S_FEATHER_OUT};
+	for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
+		obs_property_set_visible(obs_properties_get(props, keys[i]), on);
 	obs_property_set_visible(obs_properties_get(props, PB_S_ROUNDNESS),
-				 obs_data_get_int(settings, PB_S_SHAPE) == PB_SHAPE_RECTANGLE);
+				 on && obs_data_get_int(settings, PB_S_SHAPE) == PB_SHAPE_RECTANGLE);
 }
 
 void pb_window_params_init(struct pb_window_params *p, gs_effect_t *effect)

@@ -55,12 +55,15 @@ struct pb_window_params {
 };
 
 void pb_window_read(struct pb_window *win, obs_data_t *settings);
-/* Shape, Center X and Y, Width, Height, Rotation, Corner roundness and the
- * two feathers, in that order. */
+/* The everyday shape settings: Shape, Center X and Y, Width, Height and
+ * Feather, in that order. */
 void pb_window_add_properties(obs_properties_t *props);
-/* Shows Corner roundness for the rectangle only. Call from a modified
- * callback. */
-void pb_window_refresh(obs_properties_t *props, obs_data_t *settings);
+/* The rest, for an Advanced group: Rotation, Corner roundness and Inner
+ * feather. */
+void pb_window_add_advanced(obs_properties_t *props);
+/* Shows the shape settings while the window is `on`, and Corner roundness
+ * for the rectangle only. Call from a modified callback. */
+void pb_window_refresh(obs_properties_t *props, obs_data_t *settings, bool on);
 
 void pb_window_params_init(struct pb_window_params *p, gs_effect_t *effect);
 /* Sets the shape for a `w` x `h` output, moved by (dx, dy) percent. */

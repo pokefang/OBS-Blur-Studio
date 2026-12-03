@@ -167,22 +167,13 @@ float pb_delay_ms(const struct pb_frame_delay *d)
 	return (float)d->frames * (float)d->interval / 1e6f;
 }
 
-void pb_delay_add_properties(obs_properties_t *props, const struct pb_frame_delay *d, const char *key_on,
-			     const char *key_frames, const char *key_status, obs_property_modified_t modified)
+void pb_delay_add_properties(obs_properties_t *props, obs_properties_t *frames_props, const struct pb_frame_delay *d,
+			     const char *key_on, const char *key_frames, const char *key_status,
+			     obs_property_modified_t modified)
 {
 	obs_property_t *p = obs_properties_add_bool(props, key_on, obs_module_text("Delay.LineUp"));
 	obs_property_set_long_description(p, obs_module_text("Delay.LineUp.Description"));
 	obs_property_set_modified_callback(p, modified);
-
-	p = obs_properties_add_list(props, key_frames, obs_module_text("Delay.Frames"), OBS_COMBO_TYPE_LIST,
-				    OBS_COMBO_FORMAT_INT);
-	obs_property_list_add_int(p, obs_module_text("Delay.Frames.Auto"), 0);
-	for (int i = 1; i <= PB_DELAY_MAX; i++) {
-		char name[64];
-		snprintf(name, sizeof(name), obs_module_text(i == 1 ? "Delay.Frames.One" : "Delay.Frames.Many"), i);
-		obs_property_list_add_int(p, name, i);
-	}
-	obs_property_set_long_description(p, obs_module_text("Delay.Frames.Description"));
 
 	char status[256];
 	if (d) {
@@ -192,12 +183,22 @@ void pb_delay_add_properties(obs_properties_t *props, const struct pb_frame_dela
 		snprintf(status, sizeof(status), "%s", obs_module_text("Delay.Status.Unknown"));
 	}
 	obs_properties_add_text(props, key_status, status, OBS_TEXT_INFO);
+
+	p = obs_properties_add_list(frames_props, key_frames, obs_module_text("Delay.Frames"), OBS_COMBO_TYPE_LIST,
+				    OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(p, obs_module_text("Delay.Frames.Auto"), 0);
+	for (int i = 1; i <= PB_DELAY_MAX; i++) {
+		char name[64];
+		snprintf(name, sizeof(name), obs_module_text(i == 1 ? "Delay.Frames.One" : "Delay.Frames.Many"), i);
+		obs_property_list_add_int(p, name, i);
+	}
+	obs_property_set_long_description(p, obs_module_text("Delay.Frames.Description"));
 }
 
 void pb_delay_refresh(obs_properties_t *props, obs_data_t *settings, const char *key_on, const char *key_frames,
-		      const char *key_status)
+		      const char *key_status, bool show_frames)
 {
 	const bool on = obs_data_get_bool(settings, key_on);
-	obs_property_set_visible(obs_properties_get(props, key_frames), on);
+	obs_property_set_visible(obs_properties_get(props, key_frames), on && show_frames);
 	obs_property_set_visible(obs_properties_get(props, key_status), on);
 }

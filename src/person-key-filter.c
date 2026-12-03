@@ -51,6 +51,9 @@
 #define S_ALIGN "line_up"
 #define S_ALIGN_FRAMES "line_up_frames"
 #define S_ALIGN_STATUS "line_up_status"
+/* Only shows or hides the Advanced settings; changes nothing else. */
+#define S_ADVANCED "advanced"
+#define S_RESET_EDGES "reset_edges"
 
 #define T_(s) obs_module_text(s)
 
@@ -428,11 +431,47 @@ static enum gs_color_space pk_get_color_space(void *data, size_t count, const en
 static bool refresh_visibility(obs_properties_t *props, obs_property_t *p, obs_data_t *settings)
 {
 	UNUSED_PARAMETER(p);
-	obs_property_set_visible(obs_properties_get(props, S_ROOM), obs_data_get_bool(settings, S_ZONE));
-	pb_delay_refresh(props, settings, S_ALIGN, S_ALIGN_FRAMES, S_ALIGN_STATUS);
+	const bool lock = obs_data_get_bool(settings, S_LOCK);
+	const bool box = obs_data_get_bool(settings, S_BOX);
+	const bool align = obs_data_get_bool(settings, S_ALIGN);
+	const bool adv = obs_data_get_bool(settings, S_ADVANCED);
+
+	/* A group's settings show only while it is on. */
+	obs_property_set_visible(obs_properties_get(props, S_ZONE), lock);
+	obs_property_set_visible(obs_properties_get(props, S_ROOM), lock && obs_data_get_bool(settings, S_ZONE));
+	obs_property_set_visible(obs_properties_get(props, S_BOX_FOLLOW), box);
+
+	/* The box's shape: the everyday part in the box, the rest (rotation,
+	 * roundness, inner feather) in Advanced. */
+	pb_window_refresh(props, settings, box);
+	obs_property_set_visible(obs_properties_get(props, PB_S_ROTATION), box && adv);
+	obs_property_set_visible(obs_properties_get(props, PB_S_FEATHER_IN), box && adv);
+	if (!adv)
+		obs_property_set_visible(obs_properties_get(props, PB_S_ROUNDNESS), false);
+
+	obs_property_set_visible(obs_properties_get(props, S_EDGE), adv);
 	/* Faster edges has no use while the picture is lined up. */
-	obs_property_set_visible(obs_properties_get(props, S_SNAP), !obs_data_get_bool(settings, S_ALIGN));
-	pb_window_refresh(props, settings);
+	obs_property_set_visible(obs_properties_get(props, S_SNAP), adv && !align);
+	pb_delay_refresh(props, settings, S_ALIGN, S_ALIGN_FRAMES, S_ALIGN_STATUS, adv);
+	return true;
+}
+
+/* Softness, Shrink / grow, Edge refine and Faster edges back to their
+ * defaults. */
+static bool reset_edges_clicked(obs_properties_t *props, obs_property_t *p, void *data)
+{
+	UNUSED_PARAMETER(p);
+	struct person_key *f = data;
+	if (!f)
+		return false;
+	obs_data_t *settings = obs_source_get_settings(f->context);
+	obs_data_unset_user_value(settings, S_SOFTNESS);
+	obs_data_unset_user_value(settings, S_CHOKE);
+	obs_data_unset_user_value(settings, S_EDGE);
+	obs_data_unset_user_value(settings, S_SNAP);
+	refresh_visibility(props, NULL, settings);
+	obs_source_update(f->context, NULL);
+	obs_data_release(settings);
 	return true;
 }
 
@@ -458,6 +497,14 @@ static obs_properties_t *pk_properties(void *data)
 	obs_property_list_add_int(p, T_("PersonKey.View.Overlay"), VIEW_OVERLAY);
 	obs_property_set_long_description(p, T_("PersonKey.View.Description"));
 
+	/* The edge, which most setups touch. */
+	p = obs_properties_add_float_slider(props, S_SOFTNESS, T_("PersonKey.Softness"), 0.0, 32.0, 0.5);
+	obs_property_float_set_suffix(p, " px");
+	obs_property_set_long_description(p, T_("PersonKey.Softness.Description"));
+	p = obs_properties_add_float_slider(props, S_CHOKE, T_("PersonKey.Choke"), -32.0, 32.0, 0.5);
+	obs_property_float_set_suffix(p, " px");
+	obs_property_set_long_description(p, T_("PersonKey.Choke.Description"));
+
 	/* Subject lock, a checkable group, on by default. */
 	obs_properties_t *lock = obs_properties_create();
 	p = obs_properties_add_bool(lock, S_ZONE, T_("PersonKey.Zone"));
@@ -468,6 +515,7 @@ static obs_properties_t *pk_properties(void *data)
 	obs_property_set_long_description(p, T_("PersonKey.Room.Description"));
 	p = obs_properties_add_group(props, S_LOCK, T_("PersonKey.Lock"), OBS_GROUP_CHECKABLE, lock);
 	obs_property_set_long_description(p, T_("PersonKey.Lock.Description"));
+	obs_property_set_modified_callback(p, refresh_visibility);
 
 	/* Safety box, a checkable group, off by default. */
 	obs_properties_t *box = obs_properties_create();
@@ -477,21 +525,27 @@ static obs_properties_t *pk_properties(void *data)
 	obs_property_set_long_description(p, T_("PersonKey.Box.Follow.Description"));
 	p = obs_properties_add_group(props, S_BOX, T_("PersonKey.Box"), OBS_GROUP_CHECKABLE, box);
 	obs_property_set_long_description(p, T_("PersonKey.Box.Description"));
+	obs_property_set_modified_callback(p, refresh_visibility);
 
-	p = obs_properties_add_float_slider(props, S_SOFTNESS, T_("PersonKey.Softness"), 0.0, 32.0, 0.5);
-	obs_property_float_set_suffix(p, " px");
-	obs_property_set_long_description(p, T_("PersonKey.Softness.Description"));
-	p = obs_properties_add_float_slider(props, S_CHOKE, T_("PersonKey.Choke"), -32.0, 32.0, 0.5);
-	obs_property_float_set_suffix(p, " px");
-	obs_property_set_long_description(p, T_("PersonKey.Choke.Description"));
-	p = obs_properties_add_float_slider(props, S_EDGE, T_("PersonKey.Edge"), 0.0, 100.0, 1.0);
+	/* Advanced, a checkable group that only shows or hides what is in it:
+	 * the settings keep working either way. Hold back goes in it too. */
+	obs_properties_t *adv = obs_properties_create();
+	p = obs_properties_add_float_slider(adv, S_EDGE, T_("PersonKey.Edge"), 0.0, 100.0, 1.0);
 	obs_property_float_set_suffix(p, "%");
 	obs_property_set_long_description(p, T_("PersonKey.Edge.Description"));
-	p = obs_properties_add_bool(props, S_SNAP, T_("PersonKey.Snap"));
+	p = obs_properties_add_bool(adv, S_SNAP, T_("PersonKey.Snap"));
 	obs_property_set_long_description(p, T_("PersonKey.Snap.Description"));
 
-	pb_delay_add_properties(props, f ? &f->delay : NULL, S_ALIGN, S_ALIGN_FRAMES, S_ALIGN_STATUS,
+	pb_delay_add_properties(props, adv, f ? &f->delay : NULL, S_ALIGN, S_ALIGN_FRAMES, S_ALIGN_STATUS,
 				refresh_visibility);
+
+	pb_window_add_advanced(adv);
+	p = obs_properties_add_group(props, S_ADVANCED, T_("Advanced"), OBS_GROUP_CHECKABLE, adv);
+	obs_property_set_long_description(p, T_("Advanced.Description"));
+	obs_property_set_modified_callback(p, refresh_visibility);
+
+	p = obs_properties_add_button2(props, S_RESET_EDGES, T_("PersonKey.ResetEdges"), reset_edges_clicked, f);
+	obs_property_set_long_description(p, T_("PersonKey.ResetEdges.Description"));
 
 	return props;
 }
@@ -519,6 +573,7 @@ static void pk_defaults(obs_data_t *settings)
 	obs_data_set_default_bool(settings, S_SNAP, false);
 	obs_data_set_default_bool(settings, S_ALIGN, false);
 	obs_data_set_default_int(settings, S_ALIGN_FRAMES, 0);
+	obs_data_set_default_bool(settings, S_ADVANCED, false);
 }
 
 /* Shown as "Power Key" (it was called Person Key). The id, the setting keys

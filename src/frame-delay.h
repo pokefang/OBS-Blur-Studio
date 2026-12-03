@@ -70,11 +70,15 @@ void pb_delay_observe(struct pb_frame_delay *d, uint64_t t, uint64_t matte_time,
 int pb_delay_frames(const struct pb_frame_delay *d);
 float pb_delay_ms(const struct pb_frame_delay *d);
 
-/* The "Line up video with ..." checkbox, the "Hold back" choice and a
- * status line with the delay and the Sync Offset to set, under the given
+/* The "Line up video with ..." checkbox and a status line with the delay
+ * and the Sync Offset to set in `props`, and the "Hold back" choice in
+ * `frames_props` (an Advanced group, or `props` again), under the given
  * keys. `d` may be NULL (no filter yet). `modified` refreshes visibility
  * and should call pb_delay_refresh. */
-void pb_delay_add_properties(obs_properties_t *props, const struct pb_frame_delay *d, const char *key_on,
-			     const char *key_frames, const char *key_status, obs_property_modified_t modified);
+void pb_delay_add_properties(obs_properties_t *props, obs_properties_t *frames_props, const struct pb_frame_delay *d,
+			     const char *key_on, const char *key_frames, const char *key_status,
+			     obs_property_modified_t modified);
+/* Shows the status while lined up, and Hold back while lined up and
+ * `show_frames`. */
 void pb_delay_refresh(obs_properties_t *props, obs_data_t *settings, const char *key_on, const char *key_frames,
-		      const char *key_status);
+		      const char *key_status, bool show_frames);

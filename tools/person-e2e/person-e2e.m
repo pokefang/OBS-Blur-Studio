@@ -334,6 +334,143 @@ static const char *old_power_blur =
 	"\"height\":45.0,\"rotation\":15.0,\"roundness\":25.0,\"feather_inner\":1.0,\"feather_outer\":9.0,"
 	"\"invert\":true,\"outline\":2}";
 
+/* Prints the settings view as OBS would show it: groups with what is in
+ * them, hidden ones marked. */
+static void print_props(obs_properties_t *props, int depth)
+{
+	for (obs_property_t *p = obs_properties_first(props); p; obs_property_next(&p)) {
+		printf("  %*s%s%s\n", depth * 4, "", obs_property_name(p), obs_property_visible(p) ? "" : " (hidden)");
+		if (obs_property_get_type(p) == OBS_PROPERTY_GROUP)
+			print_props(obs_property_group_content(p), depth + 1);
+	}
+}
+
+static void print_view(const char *label, obs_properties_t *props)
+{
+	printf("  %s settings view:\n", label);
+	print_props(props, 1);
+}
+
+/* The view of `f` after setting `key` to `on`, the way ticking it does. */
+static obs_properties_t *view_with(obs_source_t *f, const char *key, bool on)
+{
+	obs_data_t *s = obs_source_get_settings(f);
+	obs_data_set_bool(s, key, on);
+	obs_data_release(s);
+	return obs_source_properties(f);
+}
+
+static bool visible(obs_properties_t *props, const char *name)
+{
+	obs_property_t *p = obs_properties_get(props, name);
+	return p && obs_property_visible(p);
+}
+
+/* Clicks button `name` in a fresh view of `f`, then lets the update run. */
+static void click(obs_source_t *f, const char *name)
+{
+	obs_properties_t *props = obs_source_properties(f);
+	obs_property_button_clicked(obs_properties_get(props, name), f);
+	obs_properties_destroy(props);
+	os_sleep_ms(200);
+}
+
+#define EXPECT(cond, what)                                    \
+	do {                                                  \
+		if (cond) {                                   \
+			printf("ok %s\n", what);              \
+		} else {                                      \
+			printf("FAIL %s\n", what);            \
+			fails++;                              \
+		}                                             \
+	} while (0)
+
+/* The settings view: what shows by default, what Advanced and the groups
+ * show and hide, and the preset and reset buttons. */
+static int check_views(void)
+{
+	int fails = 0;
+
+	obs_source_t *pb = obs_source_create("power_blur_filter", "pb view", NULL, NULL);
+	obs_properties_t *props = obs_source_properties(pb);
+	print_view("power_blur_filter (defaults)", props);
+	EXPECT(!visible(props, "shape") && !visible(props, "advanced"),
+	       "Power Blur: window off hides its settings and Advanced");
+	obs_properties_destroy(props);
+	props = view_with(pb, "power_window", true);
+	EXPECT(visible(props, "shape") && visible(props, "feather_outer") && visible(props, "advanced") &&
+		       !visible(props, "rotation") && !visible(props, "outline"),
+	       "Power Blur: window on shows the shape, Advanced closed hides rotation and outline");
+	obs_properties_destroy(props);
+	props = view_with(pb, "advanced", true);
+	print_view("power_blur_filter (window on, advanced on)", props);
+	EXPECT(visible(props, "rotation") && visible(props, "roundness") && visible(props, "feather_inner") &&
+		       visible(props, "outline"),
+	       "Power Blur: Advanced shows rotation, roundness, inner feather and outline");
+	obs_properties_destroy(props);
+
+	obs_data_t *s = obs_source_get_settings(pb);
+	obs_data_set_bool(s, "power_window", false);
+	obs_data_set_double(s, "blur_amount", 33.0);
+	obs_data_release(s);
+	click(pb, "preset_vignette");
+	s = obs_source_get_settings(pb);
+	EXPECT(obs_data_get_bool(s, "power_window") && obs_data_get_bool(s, "invert") &&
+		       obs_data_get_int(s, "shape") == 1 && obs_data_get_double(s, "width") == 90.0 &&
+		       obs_data_get_double(s, "blur_amount") == 33.0,
+	       "Power Blur: Blur vignette sets an inverted oval and keeps the amount");
+	obs_data_release(s);
+	click(pb, "preset_spot");
+	s = obs_source_get_settings(pb);
+	EXPECT(obs_data_get_bool(s, "power_window") && !obs_data_get_bool(s, "invert") &&
+		       obs_data_get_double(s, "width") == 20.0,
+	       "Power Blur: Spot blur sets a small circle blurred inside");
+	obs_data_set_bool(s, "advanced", true);
+	obs_data_release(s);
+	click(pb, "reset");
+	s = obs_source_get_settings(pb);
+	EXPECT(!obs_data_get_bool(s, "power_window") && obs_data_get_double(s, "blur_amount") == 20.0 &&
+		       obs_data_get_double(s, "width") == 50.0 && obs_data_get_bool(s, "advanced"),
+	       "Power Blur: Reset restores the defaults and leaves Advanced as it was");
+	obs_data_release(s);
+	obs_source_release(pb);
+
+	obs_source_t *pk = obs_source_create("person_key_filter", "pk view", NULL, NULL);
+	props = obs_source_properties(pk);
+	print_view("person_key_filter (defaults)", props);
+	EXPECT(visible(props, "status") && visible(props, "softness") && visible(props, "choke") &&
+		       visible(props, "subject_zone") && !visible(props, "shape") && !visible(props, "edge_refine") &&
+		       !visible(props, "line_up_frames"),
+	       "Power Key: defaults show the edge and lock, hide the box shape and advanced settings");
+	obs_properties_destroy(props);
+	obs_data_t *k = obs_source_get_settings(pk);
+	obs_data_set_bool(k, "safety_box", true);
+	obs_data_set_bool(k, "line_up", true);
+	obs_data_release(k);
+	props = view_with(pk, "advanced", true);
+	print_view("person_key_filter (box on, lined up, advanced on)", props);
+	EXPECT(visible(props, "shape") && visible(props, "rotation") && visible(props, "edge_refine") &&
+		       visible(props, "line_up_frames") && visible(props, "line_up_status") && !visible(props, "edge_snap"),
+	       "Power Key: Advanced shows edge refine, hold back and the box rotation; Faster edges hides while lined up");
+	obs_properties_destroy(props);
+
+	k = obs_source_get_settings(pk);
+	obs_data_set_double(k, "softness", 6.0);
+	obs_data_set_double(k, "choke", -3.0);
+	obs_data_set_double(k, "edge_refine", 40.0);
+	obs_data_set_int(k, "view", 2);
+	obs_data_release(k);
+	click(pk, "reset_edges");
+	k = obs_source_get_settings(pk);
+	EXPECT(obs_data_get_double(k, "softness") == 1.5 && obs_data_get_double(k, "choke") == 0.0 &&
+		       obs_data_get_double(k, "edge_refine") == 100.0 && obs_data_get_int(k, "view") == 2 &&
+		       obs_data_get_bool(k, "safety_box"),
+	       "Power Key: Reset edges resets the edge settings only");
+	obs_data_release(k);
+	obs_source_release(pk);
+	return fails;
+}
+
 /* Creates `id` from `json` and checks every saved value comes back as is,
  * and that its settings view builds. Returns the number of failures. */
 static int check_saved(const char *id, const char *json)
@@ -370,10 +507,7 @@ static int check_saved(const char *id, const char *json)
 		printf("FAIL %s: no settings view\n", id);
 		fails++;
 	} else {
-		printf("  %s settings view:", id);
-		for (obs_property_t *p = obs_properties_first(props); p; obs_property_next(&p))
-			printf(" %s%s", obs_property_name(p), obs_property_visible(p) ? "" : "(hidden)");
-		printf("\n");
+		print_view(id, props);
 		obs_properties_destroy(props);
 	}
 	obs_data_release(now);
@@ -404,6 +538,7 @@ static int run_load(void)
 	}
 	fails += check_saved("person_key_filter", old_person_key);
 	fails += check_saved("power_blur_filter", old_power_blur);
+	fails += check_views();
 	printf(fails ? "load: %d failures\n" : "load: all passed\n", fails);
 	return fails ? 1 : 0;
 }

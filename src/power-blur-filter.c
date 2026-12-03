@@ -38,6 +38,11 @@
 #define S_OUTLINE "outline"
 #define S_OUTLINE_ALWAYS_WARNING "outline_always_warning"
 #define S_OUTLINE_LIVE_INFO "outline_live_info"
+/* Only shows or hides the Advanced settings; changes nothing else. */
+#define S_ADVANCED "advanced"
+#define S_PRESET_VIGNETTE "preset_vignette"
+#define S_PRESET_SPOT "preset_spot"
+#define S_RESET "reset"
 /* Replaced by S_OUTLINE, read once to migrate old settings. */
 #define S_LEGACY_OVERLAY "show_overlay"
 
@@ -744,18 +749,104 @@ static bool refresh_visibility(obs_properties_t *props, obs_property_t *p, obs_d
 	/* obs_scene_find_sceneitem_by_id returns a borrowed pointer. */
 	const bool missing = below && layer > 0 && !obs_scene_find_sceneitem_by_id(scene, layer);
 	const long long outline = obs_data_get_int(settings, S_OUTLINE);
+	const bool window = obs_data_get_bool(settings, S_WINDOW);
+	const bool advanced = obs_data_get_bool(settings, S_ADVANCED);
 
 	obs_property_set_visible(obs_properties_get(props, S_LAYER), below);
 	obs_property_set_visible(obs_properties_get(props, S_LAYER_MISSING), missing);
 	obs_property_set_visible(obs_properties_get(props, S_ANGLE),
 				 obs_data_get_int(settings, S_TYPE) == TYPE_DIRECTIONAL);
-	pb_window_refresh(props, settings);
-	obs_property_set_visible(obs_properties_get(props, S_OUTLINE_ALWAYS_WARNING), outline == OUTLINE_ALWAYS);
+
+	/* The window's settings show only while it is on; the advanced ones
+	 * only while Advanced is ticked too. Everything in Advanced is about
+	 * the window, so Advanced goes when the window is off. */
+	pb_window_refresh(props, settings, window);
+	obs_property_set_visible(obs_properties_get(props, S_INVERT), window);
+	obs_property_set_visible(obs_properties_get(props, S_ADVANCED), window);
+	const bool adv = window && advanced;
+	obs_property_set_visible(obs_properties_get(props, PB_S_ROTATION), adv);
+	obs_property_set_visible(obs_properties_get(props, PB_S_FEATHER_IN), adv);
+	if (!adv)
+		obs_property_set_visible(obs_properties_get(props, PB_S_ROUNDNESS), false);
+	obs_property_set_visible(obs_properties_get(props, S_OUTLINE), adv);
+	/* These two stay out of Advanced: they say what is on screen. */
+	obs_property_set_visible(obs_properties_get(props, S_OUTLINE_ALWAYS_WARNING),
+				 window && outline == OUTLINE_ALWAYS);
 	obs_property_set_visible(obs_properties_get(props, S_OUTLINE_LIVE_INFO),
-				 outline == OUTLINE_ADJUSTING && pb_live_state_active());
+				 window && outline == OUTLINE_ADJUSTING && pb_live_state_active());
 
 	obs_source_release(filter);
 	return true;
+}
+
+/* Presets. Each sets some settings on the filter, updates it (which shows
+ * the outline, as any change does) and refreshes the settings view. */
+static bool apply_preset(obs_properties_t *props, struct power_blur *f, void (*set)(obs_data_t *settings))
+{
+	if (!f)
+		return false;
+	obs_data_t *settings = obs_source_get_settings(f->context);
+	set(settings);
+	refresh_visibility(props, NULL, settings);
+	obs_source_update(f->context, NULL);
+	obs_data_release(settings);
+	return true;
+}
+
+static void set_window(obs_data_t *s, bool invert, double w, double h, double feather_out)
+{
+	obs_data_set_bool(s, S_WINDOW, true);
+	obs_data_set_int(s, PB_S_SHAPE, PB_SHAPE_ELLIPSE);
+	obs_data_set_double(s, PB_S_CENTER_X, 50.0);
+	obs_data_set_double(s, PB_S_CENTER_Y, 50.0);
+	obs_data_set_double(s, PB_S_WIDTH, w);
+	obs_data_set_double(s, PB_S_HEIGHT, h);
+	obs_data_set_double(s, PB_S_ROTATION, 0.0);
+	obs_data_set_double(s, PB_S_FEATHER_IN, 0.0);
+	obs_data_set_double(s, PB_S_FEATHER_OUT, feather_out);
+	obs_data_set_bool(s, S_INVERT, invert);
+}
+
+/* An oval most of the frame across, sharp inside, blurring softly towards
+ * the edges. The blur type and amount stay as they are. */
+static void set_vignette(obs_data_t *s)
+{
+	set_window(s, true, 90.0, 90.0, 25.0);
+}
+
+/* A small circle in the middle (on a 16:9 frame), blurred inside. */
+static void set_spot(obs_data_t *s)
+{
+	set_window(s, false, 20.0, 35.0, 3.0);
+}
+
+/* Everything back to its default except where the blur goes (target and
+ * layer) and whether Advanced is shown. */
+static void set_reset(obs_data_t *s)
+{
+	static const char *keys[] = {S_TYPE,          S_AMOUNT,      S_ANGLE,       S_WINDOW,         PB_S_SHAPE,
+				     PB_S_CENTER_X,   PB_S_CENTER_Y, PB_S_WIDTH,    PB_S_HEIGHT,      PB_S_ROTATION,
+				     PB_S_ROUNDNESS,  PB_S_FEATHER_IN, PB_S_FEATHER_OUT, S_INVERT,     S_OUTLINE};
+	for (size_t i = 0; i < OBS_COUNTOF(keys); i++)
+		obs_data_unset_user_value(s, keys[i]);
+}
+
+static bool vignette_clicked(obs_properties_t *props, obs_property_t *p, void *data)
+{
+	UNUSED_PARAMETER(p);
+	return apply_preset(props, data, set_vignette);
+}
+
+static bool spot_clicked(obs_properties_t *props, obs_property_t *p, void *data)
+{
+	UNUSED_PARAMETER(p);
+	return apply_preset(props, data, set_spot);
+}
+
+static bool reset_clicked(obs_properties_t *props, obs_property_t *p, void *data)
+{
+	UNUSED_PARAMETER(p);
+	return apply_preset(props, data, set_reset);
 }
 
 struct layer_list_ctx {
@@ -807,7 +898,7 @@ static obs_properties_t *pb_properties(void *data)
 	obs_scene_t *scene = f ? filter_parent_scene(f->context) : NULL;
 	obs_property_t *p;
 
-	/* Target */
+	/* Where the blur goes. */
 	p = obs_properties_add_list(props, S_TARGET, T_("PowerBlur.Target"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(p, T_("PowerBlur.Target.Self"), TARGET_SELF);
 	obs_property_list_add_int(p, T_("PowerBlur.Target.AllLayers"), TARGET_ALL);
@@ -828,38 +919,59 @@ static obs_properties_t *pb_properties(void *data)
 	p = obs_properties_add_text(props, S_LAYER_MISSING, T_("PowerBlur.Layer.Missing"), OBS_TEXT_INFO);
 	obs_property_text_set_info_type(p, OBS_TEXT_INFO_WARNING);
 
-	/* Blur */
+	/* How much, then what kind. */
+	p = obs_properties_add_float_slider(props, S_AMOUNT, T_("PowerBlur.Amount"), 0.0, 100.0, 0.5);
+	obs_property_float_set_suffix(p, " px");
+	obs_property_set_long_description(p, T_("PowerBlur.Amount.Description"));
+
 	p = obs_properties_add_list(props, S_TYPE, T_("PowerBlur.Type"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
 	obs_property_list_add_int(p, T_("PowerBlur.Type.Gaussian"), TYPE_GAUSSIAN);
 	obs_property_list_add_int(p, T_("PowerBlur.Type.Directional"), TYPE_DIRECTIONAL);
+	obs_property_set_long_description(p, T_("PowerBlur.Type.Description"));
 	obs_property_set_modified_callback(p, refresh_visibility);
 
-	p = obs_properties_add_float_slider(props, S_AMOUNT, T_("PowerBlur.Amount"), 0.0, 100.0, 0.5);
-	obs_property_float_set_suffix(p, " px");
 	p = obs_properties_add_float_slider(props, S_ANGLE, T_("PowerBlur.Angle"), 0.0, 360.0, 1.0);
 	obs_property_float_set_suffix(p, "°");
 
-	/* Power window, a checkable group: unchecked blurs the whole frame. */
+	/* Quick starts for the power window. */
+	p = obs_properties_add_button2(props, S_PRESET_VIGNETTE, T_("PowerBlur.Preset.Vignette"), vignette_clicked, f);
+	obs_property_set_long_description(p, T_("PowerBlur.Preset.Vignette.Description"));
+	p = obs_properties_add_button2(props, S_PRESET_SPOT, T_("PowerBlur.Preset.Spot"), spot_clicked, f);
+	obs_property_set_long_description(p, T_("PowerBlur.Preset.Spot.Description"));
+
+	/* Power window, a checkable group: unchecked blurs the whole frame, and
+	 * its settings hide. */
 	obs_properties_t *win = obs_properties_create();
-
-	p = obs_properties_add_list(win, S_OUTLINE, T_("PowerBlur.Outline"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
-	obs_property_list_add_int(p, T_("PowerBlur.Outline.Adjusting"), OUTLINE_ADJUSTING);
-	obs_property_list_add_int(p, T_("PowerBlur.Outline.Always"), OUTLINE_ALWAYS);
-	obs_property_list_add_int(p, T_("PowerBlur.Outline.Off"), OUTLINE_OFF);
-	obs_property_set_long_description(p, T_("PowerBlur.Outline.Description"));
-	obs_property_set_modified_callback(p, refresh_visibility);
-
+	pb_window_add_properties(win);
+	obs_property_set_modified_callback(obs_properties_get(win, PB_S_SHAPE), refresh_visibility);
+	/* Invert right after the shape: it decides what the shape means. */
+	p = obs_properties_add_bool(win, S_INVERT, T_("PowerBlur.Invert"));
+	obs_property_set_long_description(p, T_("PowerBlur.Invert.Description"));
 	p = obs_properties_add_text(win, S_OUTLINE_ALWAYS_WARNING, T_("PowerBlur.Outline.AlwaysWarning"), OBS_TEXT_INFO);
 	obs_property_text_set_info_type(p, OBS_TEXT_INFO_WARNING);
 	p = obs_properties_add_text(win, S_OUTLINE_LIVE_INFO, T_("PowerBlur.Outline.LiveInfo"), OBS_TEXT_INFO);
 	obs_property_text_set_info_type(p, OBS_TEXT_INFO_NORMAL);
 
-	pb_window_add_properties(win);
-	obs_property_set_modified_callback(obs_properties_get(win, PB_S_SHAPE), refresh_visibility);
-	obs_properties_add_bool(win, S_INVERT, T_("PowerBlur.Invert"));
-
 	p = obs_properties_add_group(props, S_WINDOW, T_("PowerBlur.Window"), OBS_GROUP_CHECKABLE, win);
 	obs_property_set_long_description(p, T_("PowerBlur.Window.Description"));
+	obs_property_set_modified_callback(p, refresh_visibility);
+
+	/* Advanced, a checkable group that only shows or hides what is in it:
+	 * the settings keep working either way. */
+	obs_properties_t *adv = obs_properties_create();
+	pb_window_add_advanced(adv);
+	p = obs_properties_add_list(adv, S_OUTLINE, T_("PowerBlur.Outline"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(p, T_("PowerBlur.Outline.Adjusting"), OUTLINE_ADJUSTING);
+	obs_property_list_add_int(p, T_("PowerBlur.Outline.Always"), OUTLINE_ALWAYS);
+	obs_property_list_add_int(p, T_("PowerBlur.Outline.Off"), OUTLINE_OFF);
+	obs_property_set_long_description(p, T_("PowerBlur.Outline.Description"));
+	obs_property_set_modified_callback(p, refresh_visibility);
+	p = obs_properties_add_group(props, S_ADVANCED, T_("Advanced"), OBS_GROUP_CHECKABLE, adv);
+	obs_property_set_long_description(p, T_("Advanced.Description"));
+	obs_property_set_modified_callback(p, refresh_visibility);
+
+	p = obs_properties_add_button2(props, S_RESET, T_("PowerBlur.Reset"), reset_clicked, f);
+	obs_property_set_long_description(p, T_("PowerBlur.Reset.Description"));
 
 	return props;
 }
@@ -883,6 +995,7 @@ static void pb_defaults(obs_data_t *settings)
 	obs_data_set_default_double(settings, PB_S_FEATHER_OUT, 5.0);
 	obs_data_set_default_bool(settings, S_INVERT, false);
 	obs_data_set_default_int(settings, S_OUTLINE, OUTLINE_ADJUSTING);
+	obs_data_set_default_bool(settings, S_ADVANCED, false);
 }
 
 struct obs_source_info power_blur_filter = {

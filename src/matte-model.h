@@ -10,11 +10,10 @@
 
 /*
  * The person matting model behind a plain C interface. On macOS it runs
- * RobustVideoMatting through Core ML (depth-model.m): one image in, alpha
+ * RobustVideoMatting through Core ML (matte-model.m): one image in, alpha
  * out, plus four recurrent states that go back in on the next frame. The
  * model keeps its own frame history, so the caller just runs one frame
- * after another. It has no libobs dependency. (The "depth" names are from
- * when the plugin also had depth models.)
+ * after another. It has no libobs dependency.
  *
  * Not thread safe: create, run and destroy one model on one thread.
  */
@@ -36,24 +35,24 @@ enum pb_compute_units {
 	PB_COMPUTE_CPU = 3,
 };
 
-struct pb_depth_model;
+struct pb_matte_model;
 
 /* `path` is a compiled .mlmodelc folder. On failure returns NULL and writes
  * a reason into `err`. Loading can take seconds the first time. */
-struct pb_depth_model *pb_depth_model_create(const char *path, enum pb_compute_units units, char *err,
+struct pb_matte_model *pb_matte_model_create(const char *path, enum pb_compute_units units, char *err,
 					     size_t err_size);
-void pb_depth_model_destroy(struct pb_depth_model *m);
+void pb_matte_model_destroy(struct pb_matte_model *m);
 
 /* The fixed input size; the output has the same size. */
-void pb_depth_model_size(const struct pb_depth_model *m, uint32_t *width, uint32_t *height);
+void pb_matte_model_size(const struct pb_matte_model *m, uint32_t *width, uint32_t *height);
 
 /* Runs the model on a BGRA (8 bit, sRGB) image of exactly the input size.
  * Writes width * height floats of alpha from 0 to 1. Returns false on
  * failure. */
-bool pb_depth_model_run(struct pb_depth_model *m, const uint8_t *bgra, uint32_t linesize, float *out);
+bool pb_matte_model_run(struct pb_matte_model *m, const uint8_t *bgra, uint32_t linesize, float *out);
 
 /* Forgets the frame history, so the next frame starts a new sequence. */
-void pb_depth_model_reset(struct pb_depth_model *m);
+void pb_matte_model_reset(struct pb_matte_model *m);
 
 #ifdef __cplusplus
 }

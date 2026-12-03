@@ -15,7 +15,7 @@
  * real alpha.
  *
  * Each frame, on the render thread:
- *   1. The input is drawn to a texture and handed to depth-input.c, which
+ *   1. The input is drawn to a texture and handed to model-input.c, which
  *      feeds the shared model worker. The worker runs the model, then this
  *      filter's subject lock (subject-lock.c) with the person tracker, and
  *      hands back the small matte.
@@ -32,7 +32,7 @@
 
 #include <math.h>
 
-#include "depth-input.h"
+#include "model-input.h"
 #include "frame-delay.h"
 #include "person-matte.h"
 #include "power-window.h"
@@ -79,7 +79,7 @@ struct person_key {
 	gs_texrender_t *source_tr;
 	gs_texrender_t *blur_tr[2];
 
-	struct pb_depth_input person;
+	struct pb_model_input person;
 	struct pb_person_matte matte;
 	/* Line up video with the cutout: the picture held back. */
 	struct pb_frame_delay delay;
@@ -119,7 +119,7 @@ static void set_params(struct person_key *f, const struct pass_params *pp)
 	gs_effect_set_texture_srgb(f->p_image, pp->image);
 	/* Never the image as a stand in: a texture bound twice is sampled with
 	 * one sRGB setting, so the image would lose its decode. */
-	gs_effect_set_texture(f->p_matte_tex, pp->matte ? pp->matte : f->person.depth_tex);
+	gs_effect_set_texture(f->p_matte_tex, pp->matte ? pp->matte : f->person.matte_tex);
 	gs_effect_set_vec2(f->p_blur_dir, &pp->blur_dir);
 	gs_effect_set_float(f->p_blur_radius, pp->blur_radius);
 	gs_effect_set_float(f->p_choke, f->choke);
@@ -215,10 +215,10 @@ static void pk_update(void *data, obs_data_t *settings)
 	f->box_follow = follow;
 
 	/* The worker itself is joined on the next render, never here. */
-	const enum pb_compute_units units = pb_depth_model_units(PB_MODEL_PERSON, PB_COMPUTE_NEURAL_ENGINE);
-	pb_depth_input_configure(&f->person, PB_MODEL_PERSON, units);
-	pb_depth_input_configure_matte(&f->person, &f->lock, f->snap);
-	pb_depth_input_keep_history(&f->person, f->align);
+	const enum pb_compute_units units = pb_model_units(PB_MODEL_PERSON, PB_COMPUTE_NEURAL_ENGINE);
+	pb_model_input_configure(&f->person, PB_MODEL_PERSON, units);
+	pb_model_input_configure_matte(&f->person, &f->lock, f->snap);
+	pb_model_input_keep_history(&f->person, f->align);
 }
 
 static void pk_destroy(void *data)
@@ -226,7 +226,7 @@ static void pk_destroy(void *data)
 	struct person_key *f = data;
 
 	if (f->person.effect)
-		pb_depth_input_free(&f->person);
+		pb_model_input_free(&f->person);
 
 	obs_enter_graphics();
 	gs_texrender_destroy(f->source_tr);
@@ -273,7 +273,7 @@ static void *pk_create(obs_data_t *settings, obs_source_t *context)
 	GET_PARAM(p_view_mode, "view_mode");
 #undef GET_PARAM
 
-	pb_depth_input_init(&f->person, f->effect);
+	pb_model_input_init(&f->person, f->effect);
 	pb_person_matte_init(&f->matte, f->effect);
 	pb_delay_init(&f->delay);
 	f->box_ref_wanted = true;
@@ -330,7 +330,7 @@ static void pk_render(void *data, gs_effect_t *effect)
 	const uint32_t h = obs_source_get_base_height(target);
 
 	/* Until the model is loaded, or when it is missing, pass through. */
-	if (!w || !h || !pb_depth_input_ready(&f->person, parent)) {
+	if (!w || !h || !pb_model_input_ready(&f->person, parent)) {
 		obs_source_skip_video_filter(f->context);
 		return;
 	}
@@ -340,14 +340,14 @@ static void pk_render(void *data, gs_effect_t *effect)
 	const enum gs_color_format format = gs_get_format_from_space(space);
 	ensure_texrenders(f, format);
 
-	gs_texture_t *input = pb_depth_render_input(f->context, f->source_tr, w, h, format, space);
+	gs_texture_t *input = pb_model_render_input(f->context, f->source_tr, w, h, format, space);
 	if (!input)
 		return;
 
 	gs_blend_state_push();
 	gs_enable_blending(false);
 
-	pb_depth_input_exchange(&f->person, input);
+	pb_model_input_exchange(&f->person, input);
 	follow_box(f);
 
 	gs_texture_t *matte = NULL;
@@ -364,10 +364,10 @@ static void pk_render(void *data, gs_effect_t *effect)
 		gs_texture_t *held = pb_delay_push(&f->delay, input, w, h, format, t, &shown);
 		if (held)
 			input = held;
-		const struct pb_depth_past *p = pb_depth_input_past(&f->person, shown);
-		pb_delay_observe(&f->delay, t, f->person.have_depth ? f->person.depth_time : 0, shown, p ? p->time : 0);
+		const struct pb_model_past *p = pb_model_input_past(&f->person, shown);
+		pb_delay_observe(&f->delay, t, f->person.have_matte ? f->person.matte_time : 0, shown, p ? p->time : 0);
 		if (p && p->has_frame)
-			matte = pb_person_matte_render_from(&f->matte, p->depth, p->frame, f->person.dw, f->person.dh,
+			matte = pb_person_matte_render_from(&f->matte, p->matte, p->frame, f->person.dw, f->person.dh,
 							    input, w, h, f->edge, f->box ? &f->win : NULL, f->box_dx,
 							    f->box_dy);
 	} else {
@@ -483,12 +483,12 @@ static obs_properties_t *pk_properties(void *data)
 
 	/* Model status, as of when the settings opened. */
 	char status[384];
-	struct pb_depth_status st = {.state = PB_DEPTH_LOADING, .model = PB_MODEL_PERSON};
+	struct pb_model_status st = {.state = PB_MODEL_LOADING, .model = PB_MODEL_PERSON};
 	if (f)
-		st = pb_depth_input_status(&f->person);
-	pb_depth_status_text(status, sizeof(status), &st);
+		st = pb_model_input_status(&f->person);
+	pb_model_status_text(status, sizeof(status), &st);
 	p = obs_properties_add_text(props, S_STATUS, status, OBS_TEXT_INFO);
-	obs_property_text_set_info_type(p, st.state == PB_DEPTH_FAILED || st.model_missing ? OBS_TEXT_INFO_ERROR
+	obs_property_text_set_info_type(p, st.state == PB_MODEL_FAILED || st.model_missing ? OBS_TEXT_INFO_ERROR
 											     : OBS_TEXT_INFO_NORMAL);
 
 	p = obs_properties_add_list(props, S_VIEW, T_("PersonKey.View"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);

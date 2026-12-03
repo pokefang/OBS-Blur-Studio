@@ -112,16 +112,16 @@ static gs_texture_t *run(struct pb_person_matte *pm, gs_texrender_t **tr, enum g
 	return gs_texrender_get_texture(*tr);
 }
 
-gs_texture_t *pb_person_matte_render(struct pb_person_matte *pm, struct pb_depth_input *person, gs_texture_t *input,
+gs_texture_t *pb_person_matte_render(struct pb_person_matte *pm, struct pb_model_input *person, gs_texture_t *input,
 				     uint32_t w, uint32_t h, float amount, bool snap, const struct pb_window *box,
 				     float dx, float dy)
 {
-	if (!person->have_depth || !person->depth_tex)
+	if (!person->have_matte || !person->matte_tex)
 		return NULL;
-	gs_texture_t *guide = snap && person->have_frame ? person->frame_tex : pb_depth_input_guide(person);
+	gs_texture_t *guide = snap && person->have_frame ? person->frame_tex : pb_model_input_guide(person);
 	if (!guide)
 		guide = person->frame_tex;
-	return pb_person_matte_render_from(pm, person->depth_tex, guide, person->dw, person->dh, input, w, h, amount,
+	return pb_person_matte_render_from(pm, person->matte_tex, guide, person->dw, person->dh, input, w, h, amount,
 					   box, dx, dy);
 }
 

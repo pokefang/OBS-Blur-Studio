@@ -8,13 +8,13 @@
  * (at your option) any later version.
  */
 
-#include "depth-input.h"
+#include "model-input.h"
 
 #include <graphics/vec2.h>
 #include <graphics/vec4.h>
 #include <util/bmem.h>
 
-void pb_depth_input_init(struct pb_depth_input *in, gs_effect_t *effect)
+void pb_model_input_init(struct pb_model_input *in, gs_effect_t *effect)
 {
 	memset(in, 0, sizeof(*in));
 	in->effect = effect;
@@ -24,42 +24,42 @@ void pb_depth_input_init(struct pb_depth_input *in, gs_effect_t *effect)
 	pthread_mutex_init(&in->mutex, NULL);
 }
 
-static void destroy_depth_resources(struct pb_depth_input *in)
+static void destroy_matte_resources(struct pb_model_input *in)
 {
-	for (size_t i = 0; i < PB_DEPTH_RING; i++) {
+	for (size_t i = 0; i < PB_MODEL_RING; i++) {
 		gs_stagesurface_destroy(in->stage[i]);
 		in->stage[i] = NULL;
 		in->staged[i] = false;
 	}
-	gs_texture_destroy(in->depth_tex);
-	in->depth_tex = NULL;
-	bfree(in->depth_buf);
-	in->depth_buf = NULL;
+	gs_texture_destroy(in->matte_tex);
+	in->matte_tex = NULL;
+	bfree(in->matte_buf);
+	in->matte_buf = NULL;
 	gs_texture_destroy(in->frame_tex);
 	in->frame_tex = NULL;
 	bfree(in->frame_buf);
 	in->frame_buf = NULL;
 	in->have_frame = false;
-	for (size_t i = 0; i < PB_DEPTH_HISTORY; i++) {
-		gs_texture_destroy(in->past[i].depth);
+	for (size_t i = 0; i < PB_MODEL_HISTORY; i++) {
+		gs_texture_destroy(in->past[i].matte);
 		gs_texture_destroy(in->past[i].frame);
 		memset(&in->past[i], 0, sizeof(in->past[i]));
 	}
 	in->past_next = 0;
 	in->dw = in->dh = 0;
-	in->have_depth = false;
+	in->have_matte = false;
 	in->seq = 0;
 }
 
-void pb_depth_input_free(struct pb_depth_input *in)
+void pb_model_input_free(struct pb_model_input *in)
 {
-	pb_depth_share_release(in->pending, true);
+	pb_model_share_release(in->pending, true);
 	in->pending = NULL;
-	pb_depth_share_release(in->share, true);
+	pb_model_share_release(in->share, true);
 	in->share = NULL;
 
 	obs_enter_graphics();
-	destroy_depth_resources(in);
+	destroy_matte_resources(in);
 	gs_texrender_destroy(in->prep_tr);
 	in->prep_tr = NULL;
 	obs_leave_graphics();
@@ -67,23 +67,23 @@ void pb_depth_input_free(struct pb_depth_input *in)
 	pthread_mutex_destroy(&in->mutex);
 }
 
-static void set_params(struct pb_depth_input *in, struct pb_depth_share *share)
+static void set_params(struct pb_model_input *in, struct pb_model_share *share)
 {
 	if (!share)
 		return;
-	struct pb_depth_worker *w = pb_depth_share_worker(share);
-	const int id = pb_depth_share_consumer(share);
-	pb_depth_worker_set_matte(w, id, &in->lock, in->want_frame || in->history);
+	struct pb_model_worker *w = pb_model_share_worker(share);
+	const int id = pb_model_share_consumer(share);
+	pb_model_worker_set_matte(w, id, &in->lock, in->want_frame || in->history);
 }
 
 /* Forgets past results: they belong to another source or have gone stale. */
-static void clear_past(struct pb_depth_input *in)
+static void clear_past(struct pb_model_input *in)
 {
-	for (size_t i = 0; i < PB_DEPTH_HISTORY; i++)
+	for (size_t i = 0; i < PB_MODEL_HISTORY; i++)
 		in->past[i].time = 0;
 }
 
-void pb_depth_input_keep_history(struct pb_depth_input *in, bool keep)
+void pb_model_input_keep_history(struct pb_model_input *in, bool keep)
 {
 	pthread_mutex_lock(&in->mutex);
 	in->history = keep;
@@ -92,34 +92,34 @@ void pb_depth_input_keep_history(struct pb_depth_input *in, bool keep)
 	pthread_mutex_unlock(&in->mutex);
 }
 
-const struct pb_depth_past *pb_depth_input_past(struct pb_depth_input *in, uint64_t time)
+const struct pb_model_past *pb_model_input_past(struct pb_model_input *in, uint64_t time)
 {
-	const struct pb_depth_past *best = NULL;
+	const struct pb_model_past *best = NULL;
 	const uint64_t slack = 16000000ULL; /* half a frame at 30 fps */
-	for (size_t i = 0; i < PB_DEPTH_HISTORY; i++) {
-		const struct pb_depth_past *p = &in->past[i];
+	for (size_t i = 0; i < PB_MODEL_HISTORY; i++) {
+		const struct pb_model_past *p = &in->past[i];
 		if (p->time && p->time <= time + slack && (!best || p->time > best->time))
 			best = p;
 	}
 	return best;
 }
 
-void pb_depth_input_configure(struct pb_depth_input *in, enum pb_depth_model_id model, enum pb_compute_units units)
+void pb_model_input_configure(struct pb_model_input *in, enum pb_model_id model, enum pb_compute_units units)
 {
 	/* A missing model has no stand-in: its worker fails and the filter
 	 * passes the picture. */
-	const bool missing = !pb_depth_model_installed(model);
+	const bool missing = !pb_model_installed(model);
 
 	pthread_mutex_lock(&in->mutex);
 	in->model = model;
 	in->model_missing = missing;
-	in->units = pb_depth_model_units(model, units);
+	in->units = pb_model_units(model, units);
 	set_params(in, in->share);
 	set_params(in, in->pending);
 	pthread_mutex_unlock(&in->mutex);
 }
 
-void pb_depth_input_configure_matte(struct pb_depth_input *in, const struct pb_lock_params *lock, bool want_frame)
+void pb_model_input_configure_matte(struct pb_model_input *in, const struct pb_lock_params *lock, bool want_frame)
 {
 	pthread_mutex_lock(&in->mutex);
 	in->lock = *lock;
@@ -129,29 +129,29 @@ void pb_depth_input_configure_matte(struct pb_depth_input *in, const struct pb_l
 	pthread_mutex_unlock(&in->mutex);
 }
 
-static bool ensure_depth_resources(struct pb_depth_input *in, uint32_t dw, uint32_t dh)
+static bool ensure_matte_resources(struct pb_model_input *in, uint32_t dw, uint32_t dh)
 {
-	if (in->depth_tex && in->dw == dw && in->dh == dh)
+	if (in->matte_tex && in->dw == dw && in->dh == dh)
 		return true;
 
-	destroy_depth_resources(in);
-	for (size_t i = 0; i < PB_DEPTH_RING; i++)
+	destroy_matte_resources(in);
+	for (size_t i = 0; i < PB_MODEL_RING; i++)
 		in->stage[i] = gs_stagesurface_create(dw, dh, GS_BGRA);
-	in->depth_tex = gs_texture_create(dw, dh, GS_R16, 1, NULL, GS_DYNAMIC);
-	in->depth_buf = bzalloc((size_t)dw * dh * sizeof(uint16_t));
+	in->matte_tex = gs_texture_create(dw, dh, GS_R16, 1, NULL, GS_DYNAMIC);
+	in->matte_buf = bzalloc((size_t)dw * dh * sizeof(uint16_t));
 	in->frame_tex = gs_texture_create(dw, dh, GS_BGRA, 1, NULL, GS_DYNAMIC);
 	in->frame_buf = bzalloc((size_t)dw * dh * 4);
 	in->dw = dw;
 	in->dh = dh;
-	for (size_t i = 0; i < PB_DEPTH_RING; i++)
+	for (size_t i = 0; i < PB_MODEL_RING; i++)
 		if (!in->stage[i])
 			return false;
-	return in->depth_tex != NULL && in->frame_tex != NULL;
+	return in->matte_tex != NULL && in->frame_tex != NULL;
 }
 
-bool pb_depth_input_ready(struct pb_depth_input *in, const void *key)
+bool pb_model_input_ready(struct pb_model_input *in, const void *key)
 {
-	struct pb_depth_share *old = NULL, *old_pending = NULL;
+	struct pb_model_share *old = NULL, *old_pending = NULL;
 
 	pthread_mutex_lock(&in->mutex);
 	if (!in->share || in->key != key) {
@@ -159,43 +159,43 @@ bool pb_depth_input_ready(struct pb_depth_input *in, const void *key)
 		old = in->share;
 		old_pending = in->pending;
 		in->pending = NULL;
-		in->share = pb_depth_share_acquire(key, in->model, in->units);
+		in->share = pb_model_share_acquire(key, in->model, in->units);
 		in->share_model = in->model;
 		in->share_units = in->units;
 		in->key = key;
 		set_params(in, in->share);
-		/* A new consumer counts its depth maps from zero again. */
+		/* A new consumer counts its mattes from zero again. */
 		in->seq = 0;
-		in->have_depth = false;
+		in->have_matte = false;
 		clear_past(in);
 	} else if (in->share_model != in->model || in->share_units != in->units) {
 		/* New model or compute units: load the new worker beside the
-		 * old one, which keeps the depth coming meanwhile. */
+		 * old one, which keeps the mattes coming meanwhile. */
 		if (in->pending && (in->pending_model != in->model || in->pending_units != in->units)) {
 			old_pending = in->pending;
 			in->pending = NULL;
 		}
 		if (!in->pending) {
-			in->pending = pb_depth_share_acquire(key, in->model, in->units);
+			in->pending = pb_model_share_acquire(key, in->model, in->units);
 			in->pending_model = in->model;
 			in->pending_units = in->units;
 			set_params(in, in->pending);
 		}
-		struct pb_depth_worker *pw = pb_depth_share_worker(in->pending);
-		const enum pb_depth_state ps = pb_depth_worker_state(pw);
+		struct pb_model_worker *pw = pb_model_share_worker(in->pending);
+		const enum pb_model_state ps = pb_model_worker_state(pw);
 		uint32_t pw_w = 0, pw_h = 0;
-		if (ps == PB_DEPTH_READY)
-			pb_depth_worker_size(pw, &pw_w, &pw_h);
+		if (ps == PB_MODEL_READY)
+			pb_model_worker_size(pw, &pw_w, &pw_h);
 		const bool fed = pw_w == in->dw && pw_h == in->dh;
-		/* Hand over at the new worker's second depth map: it gets
+		/* Hand over at the new worker's second matte: it gets
 		 * frames once loaded (see exchange), and its first map can be
 		 * of an old frame, since a streaming model's first step is
-		 * slow. Meanwhile the old worker keeps the depth moving. */
-		if (ps == PB_DEPTH_FAILED ||
-		    (ps == PB_DEPTH_READY &&
-		     (!fed || pb_depth_worker_maps(pw, pb_depth_share_consumer(in->pending)) >= 2))) {
+		 * slow. Meanwhile the old worker keeps the matte moving. */
+		if (ps == PB_MODEL_FAILED ||
+		    (ps == PB_MODEL_READY &&
+		     (!fed || pb_model_worker_maps(pw, pb_model_share_consumer(in->pending)) >= 2))) {
 			blog(LOG_INFO, "[fang-effects] Switched to the new model%s",
-			     ps == PB_DEPTH_FAILED ? ", which failed to load" : "");
+			     ps == PB_MODEL_FAILED ? ", which failed to load" : "");
 			old = in->share;
 			in->share = in->pending;
 			in->share_model = in->pending_model;
@@ -208,29 +208,29 @@ bool pb_depth_input_ready(struct pb_depth_input *in, const void *key)
 		old_pending = in->pending;
 		in->pending = NULL;
 	}
-	struct pb_depth_worker *worker = pb_depth_share_worker(in->share);
+	struct pb_model_worker *worker = pb_model_share_worker(in->share);
 	pthread_mutex_unlock(&in->mutex);
 
 	/* Never wait here: a worker that is still loading or running is
 	 * stopped on a helper thread. */
-	pb_depth_share_release(old, false);
-	pb_depth_share_release(old_pending, false);
+	pb_model_share_release(old, false);
+	pb_model_share_release(old_pending, false);
 
 	uint32_t dw = 0, dh = 0;
-	if (pb_depth_share_consumer(in->share) < 0 || pb_depth_worker_state(worker) != PB_DEPTH_READY)
+	if (pb_model_share_consumer(in->share) < 0 || pb_model_worker_state(worker) != PB_MODEL_READY)
 		return false;
-	pb_depth_worker_size(worker, &dw, &dh);
+	pb_model_worker_size(worker, &dw, &dh);
 	if (!dw || !dh)
 		return false;
 
 	if (!in->prep_tr)
 		in->prep_tr = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
-	return in->prep_tr && ensure_depth_resources(in, dw, dh);
+	return in->prep_tr && ensure_matte_resources(in, dw, dh);
 }
 
 /* Scales `frame` to the model input. Sets its own parameters, since libobs
  * clears them all when a technique ends. */
-static gs_texture_t *prep(struct pb_depth_input *in, gs_texture_t *frame)
+static gs_texture_t *prep(struct pb_model_input *in, gs_texture_t *frame)
 {
 	gs_texrender_reset(in->prep_tr);
 	if (!gs_texrender_begin_with_color_space(in->prep_tr, in->dw, in->dh, GS_CS_SRGB))
@@ -255,26 +255,26 @@ static gs_texture_t *prep(struct pb_depth_input *in, gs_texture_t *frame)
 	return gs_texrender_get_texture(in->prep_tr);
 }
 
-void pb_depth_input_exchange(struct pb_depth_input *in, gs_texture_t *frame)
+void pb_model_input_exchange(struct pb_model_input *in, gs_texture_t *frame)
 {
-	struct pb_depth_worker *worker = pb_depth_share_worker(in->share);
-	const int id = pb_depth_share_consumer(in->share);
+	struct pb_model_worker *worker = pb_model_share_worker(in->share);
+	const int id = pb_model_share_consumer(in->share);
 
 	/* Every filter refreshes its small frame, which guides edge
 	 * refinement. Only the first one on the source to render this frame
 	 * reads it back and feeds the model. */
 	gs_texture_t *small = prep(in, frame);
 	const uint64_t frame_time = obs_get_video_frame_time();
-	const bool feed = small && pb_depth_worker_claim_frame(worker, frame_time);
+	const bool feed = small && pb_model_worker_claim_frame(worker, frame_time);
 	/* A newly chosen model that has loaded gets the frames too, so it has
-	 * depth ready when it takes over. Only this thread changes `pending`.
+	 * a matte ready when it takes over. Only this thread changes `pending`.
 	 * (Different input sizes hand over at load instead.) */
-	struct pb_depth_worker *next = in->pending ? pb_depth_share_worker(in->pending) : NULL;
+	struct pb_model_worker *next = in->pending ? pb_model_share_worker(in->pending) : NULL;
 	uint32_t nw = 0, nh = 0;
-	if (next && pb_depth_worker_state(next) == PB_DEPTH_READY)
-		pb_depth_worker_size(next, &nw, &nh);
+	if (next && pb_model_worker_state(next) == PB_MODEL_READY)
+		pb_model_worker_size(next, &nw, &nh);
 	/* Same input size only, since the frames are staged at ours. */
-	const bool feed_next = small && nw == in->dw && nh == in->dh && pb_depth_worker_claim_frame(next, frame_time);
+	const bool feed_next = small && nw == in->dw && nh == in->dh && pb_model_worker_claim_frame(next, frame_time);
 	if (feed || feed_next) {
 		const int slot = in->stage_next;
 		if (in->staged[slot]) {
@@ -282,39 +282,39 @@ void pb_depth_input_exchange(struct pb_depth_input *in, gs_texture_t *frame)
 			uint32_t linesize;
 			if (gs_stagesurface_map(in->stage[slot], &data, &linesize)) {
 				if (feed)
-					pb_depth_worker_submit(worker, data, linesize, in->stage_time[slot]);
+					pb_model_worker_submit(worker, data, linesize, in->stage_time[slot]);
 				if (feed_next)
-					pb_depth_worker_submit(next, data, linesize, in->stage_time[slot]);
+					pb_model_worker_submit(next, data, linesize, in->stage_time[slot]);
 				gs_stagesurface_unmap(in->stage[slot]);
 			}
 		}
 		gs_stage_texture(in->stage[slot], small);
 		in->stage_time[slot] = frame_time;
 		in->staged[slot] = true;
-		in->stage_next = (slot + 1) % PB_DEPTH_RING;
+		in->stage_next = (slot + 1) % PB_MODEL_RING;
 	}
 
-	struct pb_depth_extra extra = {.frame = in->want_frame || in->history ? in->frame_buf : NULL};
-	if (pb_depth_worker_fetch(worker, id, &in->seq, in->depth_buf, &in->depth_time, &extra)) {
-		gs_texture_set_image(in->depth_tex, (const uint8_t *)in->depth_buf, in->dw * sizeof(uint16_t), false);
-		in->have_depth = true;
+	struct pb_model_extra extra = {.frame = in->want_frame || in->history ? in->frame_buf : NULL};
+	if (pb_model_worker_fetch(worker, id, &in->seq, in->matte_buf, &in->matte_time, &extra)) {
+		gs_texture_set_image(in->matte_tex, (const uint8_t *)in->matte_buf, in->dw * sizeof(uint16_t), false);
+		in->have_matte = true;
 		if (extra.got_frame)
 			gs_texture_set_image(in->frame_tex, in->frame_buf, in->dw * 4, false);
 		in->have_frame = extra.got_frame;
 		if (in->history) {
-			struct pb_depth_past *p = &in->past[in->past_next];
-			if (!p->depth)
-				p->depth = gs_texture_create(in->dw, in->dh, GS_R16, 1, NULL, GS_DYNAMIC);
+			struct pb_model_past *p = &in->past[in->past_next];
+			if (!p->matte)
+				p->matte = gs_texture_create(in->dw, in->dh, GS_R16, 1, NULL, GS_DYNAMIC);
 			if (!p->frame)
 				p->frame = gs_texture_create(in->dw, in->dh, GS_BGRA, 1, NULL, GS_DYNAMIC);
-			if (p->depth && p->frame) {
-				gs_texture_set_image(p->depth, (const uint8_t *)in->depth_buf, in->dw * sizeof(uint16_t),
+			if (p->matte && p->frame) {
+				gs_texture_set_image(p->matte, (const uint8_t *)in->matte_buf, in->dw * sizeof(uint16_t),
 						     false);
 				if (extra.got_frame)
 					gs_texture_set_image(p->frame, in->frame_buf, in->dw * 4, false);
 				p->has_frame = extra.got_frame;
-				p->time = in->depth_time;
-				in->past_next = (in->past_next + 1) % PB_DEPTH_HISTORY;
+				p->time = in->matte_time;
+				in->past_next = (in->past_next + 1) % PB_MODEL_HISTORY;
 			}
 		}
 		in->centre_valid = extra.centre_valid;
@@ -322,32 +322,32 @@ void pb_depth_input_exchange(struct pb_depth_input *in, gs_texture_t *frame)
 		in->cy = extra.cy;
 	}
 
-	/* How far the depth on screen trails the picture: readback ring,
+	/* How far the matte on screen trails the picture: readback ring,
 	 * waiting for the model, the model itself, and waiting to be drawn. */
-	if (in->have_depth && in->depth_time && frame_time > in->depth_time) {
-		const float behind = (float)(frame_time - in->depth_time) / 1e6f;
+	if (in->have_matte && in->matte_time && frame_time > in->matte_time) {
+		const float behind = (float)(frame_time - in->matte_time) / 1e6f;
 		const float avg = (float)os_atomic_load_long(&in->behind_x100) / 100.0f;
 		os_atomic_set_long(&in->behind_x100, (long)((avg > 0.0f ? avg + (behind - avg) * 0.05f : behind) * 100.0f));
 		if (frame_time - in->timing_logged > 5000000000ULL) {
 			in->timing_logged = frame_time;
 			blog(LOG_DEBUG,
 			     "[fang-effects] timing: frame %.0f ms old when the model starts, model %.0f ms, "
-			     "depth shown %.0f ms behind",
-			     pb_depth_worker_start_age_ms(worker), pb_depth_worker_ms(worker), behind);
+			     "matte shown %.0f ms behind",
+			     pb_model_worker_start_age_ms(worker), pb_model_worker_ms(worker), behind);
 		}
 	}
 }
 
-gs_texture_t *pb_depth_input_guide(struct pb_depth_input *in)
+gs_texture_t *pb_model_input_guide(struct pb_model_input *in)
 {
 	return in->prep_tr ? gs_texrender_get_texture(in->prep_tr) : NULL;
 }
 
-struct pb_depth_status pb_depth_input_status(struct pb_depth_input *in)
+struct pb_model_status pb_model_input_status(struct pb_model_input *in)
 {
 	pthread_mutex_lock(&in->mutex);
-	struct pb_depth_status st = {
-		.state = PB_DEPTH_LOADING,
+	struct pb_model_status st = {
+		.state = PB_MODEL_LOADING,
 		.model = in->model,
 		.units = in->units,
 		.model_missing = in->model_missing,
@@ -357,13 +357,13 @@ struct pb_depth_status pb_depth_input_status(struct pb_depth_input *in)
 		st.model = in->pending_model;
 		st.units = in->pending_units;
 	} else if (in->share) {
-		struct pb_depth_worker *w = pb_depth_share_worker(in->share);
-		st.state = pb_depth_worker_state(w);
+		struct pb_model_worker *w = pb_model_share_worker(in->share);
+		st.state = pb_model_worker_state(w);
 		st.model = in->share_model;
 		st.units = in->share_units;
-		st.ms = pb_depth_worker_ms(w);
+		st.ms = pb_model_worker_ms(w);
 		st.behind_ms = (float)os_atomic_load_long(&in->behind_x100) / 100.0f;
-		st.users = pb_depth_share_users(in->share);
+		st.users = pb_model_share_users(in->share);
 	}
 	pthread_mutex_unlock(&in->mutex);
 	return st;
@@ -384,13 +384,13 @@ static const char *units_name(enum pb_compute_units units)
 	}
 }
 
-void pb_depth_status_text(char *buf, size_t size, const struct pb_depth_status *st)
+void pb_model_status_text(char *buf, size_t size, const struct pb_model_status *st)
 {
 	if (st->model_missing)
 		snprintf(buf, size, "%s", obs_module_text("PersonKey.Status.Missing"));
-	else if (st->state == PB_DEPTH_FAILED)
+	else if (st->state == PB_MODEL_FAILED)
 		snprintf(buf, size, "%s", obs_module_text("PersonKey.Status.Failed"));
-	else if (st->state == PB_DEPTH_LOADING)
+	else if (st->state == PB_MODEL_LOADING)
 		snprintf(buf, size, "%s", obs_module_text("PersonKey.Status.Loading"));
 	else if (st->ms > 0.0f)
 		snprintf(buf, size, obs_module_text("PersonKey.Status.Running"), units_name(st->units), st->ms,
@@ -404,7 +404,7 @@ void pb_depth_status_text(char *buf, size_t size, const struct pb_depth_status *
 }
 
 /* Renders the filter's input to a texture. */
-gs_texture_t *pb_depth_render_input(obs_source_t *context, gs_texrender_t *tr, uint32_t w, uint32_t h,
+gs_texture_t *pb_model_render_input(obs_source_t *context, gs_texrender_t *tr, uint32_t w, uint32_t h,
 				    enum gs_color_format format, enum gs_color_space space)
 {
 	if (!obs_source_process_filter_begin_with_color_space(context, format, space, OBS_NO_DIRECT_RENDERING))

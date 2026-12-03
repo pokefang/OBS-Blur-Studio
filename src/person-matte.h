@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include "depth-input.h"
+#include "model-input.h"
 #include "power-window.h"
 
 struct pb_person_matte {
@@ -55,7 +55,7 @@ void pb_person_matte_free(struct pb_person_matte *pm);
  * upsample (0) with the guided result (1). `box`, if not NULL, is the safety
  * box, moved by (dx, dy) percent. Render thread, blending off. NULL when
  * there is no matte yet. */
-gs_texture_t *pb_person_matte_render(struct pb_person_matte *pm, struct pb_depth_input *person, gs_texture_t *input,
+gs_texture_t *pb_person_matte_render(struct pb_person_matte *pm, struct pb_model_input *person, gs_texture_t *input,
 				     uint32_t w, uint32_t h, float amount, bool snap, const struct pb_window *box,
 				     float dx, float dy);
 

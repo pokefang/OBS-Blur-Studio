@@ -11,7 +11,7 @@
 /*
  * Subject lock: keeps a person matte on the person, so things off to the
  * side that the model takes for part of a person (a curtain, a drawer, a
- * chair back) do not pop through. Works on the small matte, on the depth
+ * chair back) do not pop through. Works on the small matte, on the model
  * worker's thread, after every model run. No libobs dependency.
  *
  *   Zone: from the newest tracker result (person-track.h) it picks the main

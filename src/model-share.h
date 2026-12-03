@@ -13,54 +13,53 @@
  * Power Key on that source, so two of them on one camera run the model
  * once per frame instead of twice.
  *
- * The model choice sits here too: each pb_depth_model_id is a file name in
- * the plugin's data and the compute units it may run on. (The "depth"
- * names are from when the plugin also had depth filters.)
+ * The model choice sits here too: each pb_model_id is a file name in
+ * the plugin's data and the compute units it may run on.
  */
 
 #pragma once
 
-#include "depth-worker.h"
+#include "model-worker.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-enum pb_depth_model_id {
-	/* 0 and 1 were the depth models, now removed. */
+enum pb_model_id {
+	/* 0 and 1 were depth models in earlier versions, now removed. */
 	PB_MODEL_PERSON = 2, /* Power Key: RobustVideoMatting MobileNetV3, a matte, fp16 */
 };
 
 /* True when the model's compiled file is in the plugin's data. The person
  * model is built by tools/fetch-person-model.sh, so a build may lack it. */
-bool pb_depth_model_installed(enum pb_depth_model_id model);
+bool pb_model_installed(enum pb_model_id model);
 
 /* The compute units `model` actually runs on when `wanted` is asked for.
  * The person model runs on the Neural Engine (3 to 5 ms a frame) on Apple
  * silicon, and wherever Core ML picks on a Mac without one. */
-enum pb_compute_units pb_depth_model_units(enum pb_depth_model_id model, enum pb_compute_units wanted);
+enum pb_compute_units pb_model_units(enum pb_model_id model, enum pb_compute_units wanted);
 
-struct pb_depth_share;
+struct pb_model_share;
 
 /* Joins (or starts) the worker for `key` (the filter's parent source),
  * `model` and `units`. Never waits for the model to load. */
-struct pb_depth_share *pb_depth_share_acquire(const void *key, enum pb_depth_model_id model,
+struct pb_model_share *pb_model_share_acquire(const void *key, enum pb_model_id model,
 					      enum pb_compute_units units);
 /* Leaves the worker. The last one out stops it. With `wait` false that
  * happens on a helper thread, since the model may still be loading, so it
  * is safe on the render thread. Filter destroy waits, so no thread outlives
  * the module when OBS quits. */
-void pb_depth_share_release(struct pb_depth_share *s, bool wait);
+void pb_model_share_release(struct pb_model_share *s, bool wait);
 
 /* Waits for every worker still stopping on its own thread. From module
  * unload. */
-void pb_depth_share_shutdown(void);
+void pb_model_share_shutdown(void);
 
-struct pb_depth_worker *pb_depth_share_worker(const struct pb_depth_share *s);
+struct pb_model_worker *pb_model_share_worker(const struct pb_model_share *s);
 /* This filter's consumer id in the worker, or -1 when the worker is full. */
-int pb_depth_share_consumer(const struct pb_depth_share *s);
+int pb_model_share_consumer(const struct pb_model_share *s);
 /* How many filters use this worker. */
-int pb_depth_share_users(const struct pb_depth_share *s);
+int pb_model_share_users(const struct pb_model_share *s);
 
 #ifdef __cplusplus
 }

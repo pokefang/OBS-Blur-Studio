@@ -8,7 +8,7 @@
  * (at your option) any later version.
  */
 
-#include "depth-share.h"
+#include "model-share.h"
 
 #include <obs-module.h>
 #include <util/bmem.h>
@@ -19,13 +19,13 @@
 struct entry {
 	struct entry *next;
 	const void *key;
-	enum pb_depth_model_id model;
+	enum pb_model_id model;
 	enum pb_compute_units units;
-	struct pb_depth_worker *worker;
+	struct pb_model_worker *worker;
 	int users;
 };
 
-struct pb_depth_share {
+struct pb_model_share {
 	struct entry *entry;
 	int consumer;
 };
@@ -33,13 +33,13 @@ struct pb_depth_share {
 static pthread_mutex_t hub_mutex = PTHREAD_MUTEX_INITIALIZER;
 static struct entry *hub;
 
-static const char *model_file(enum pb_depth_model_id model)
+static const char *model_file(enum pb_model_id model)
 {
 	UNUSED_PARAMETER(model);
 	return "models/RobustVideoMattingMNV3F16.mlmodelc";
 }
 
-bool pb_depth_model_installed(enum pb_depth_model_id model)
+bool pb_model_installed(enum pb_model_id model)
 {
 	char *path = obs_module_file(model_file(model));
 	const bool found = path != NULL;
@@ -54,14 +54,14 @@ static bool has_neural_engine(void)
 	return sysctlbyname("hw.optional.arm64", &arm, &size, NULL, 0) == 0 && arm;
 }
 
-enum pb_compute_units pb_depth_model_units(enum pb_depth_model_id model, enum pb_compute_units wanted)
+enum pb_compute_units pb_model_units(enum pb_model_id model, enum pb_compute_units wanted)
 {
 	UNUSED_PARAMETER(model);
 	UNUSED_PARAMETER(wanted);
 	return has_neural_engine() ? PB_COMPUTE_NEURAL_ENGINE : PB_COMPUTE_ALL;
 }
 
-struct pb_depth_share *pb_depth_share_acquire(const void *key, enum pb_depth_model_id model,
+struct pb_model_share *pb_model_share_acquire(const void *key, enum pb_model_id model,
 					      enum pb_compute_units units)
 {
 	pthread_mutex_lock(&hub_mutex);
@@ -76,15 +76,15 @@ struct pb_depth_share *pb_depth_share_acquire(const void *key, enum pb_depth_mod
 		e->key = key;
 		e->model = model;
 		e->units = units;
-		e->worker = pb_depth_worker_create(path, units);
+		e->worker = pb_model_worker_create(path, units);
 		bfree(path);
 		e->next = hub;
 		hub = e;
 	}
 	e->users++;
-	struct pb_depth_share *s = bzalloc(sizeof(*s));
+	struct pb_model_share *s = bzalloc(sizeof(*s));
 	s->entry = e;
-	s->consumer = pb_depth_worker_add_consumer(e->worker);
+	s->consumer = pb_model_worker_add_consumer(e->worker);
 	if (e->users > 1)
 		blog(LOG_INFO, "[fang-effects] %d filters share one model on a source", e->users);
 	pthread_mutex_unlock(&hub_mutex);
@@ -97,7 +97,7 @@ struct pb_depth_share *pb_depth_share_acquire(const void *key, enum pb_depth_mod
 struct wind_down {
 	struct wind_down *next;
 	pthread_t thread;
-	struct pb_depth_worker *worker;
+	struct pb_model_worker *worker;
 	volatile long done;
 };
 
@@ -107,8 +107,8 @@ static struct wind_down *winding;
 static void *wind_down(void *param)
 {
 	struct wind_down *wd = param;
-	os_set_thread_name("fang-effects: depth wind down");
-	pb_depth_worker_destroy(wd->worker);
+	os_set_thread_name("fang-effects: model wind down");
+	pb_model_worker_destroy(wd->worker);
 	os_atomic_set_long(&wd->done, 1);
 	return NULL;
 }
@@ -131,20 +131,20 @@ static void join_wind_downs(bool all)
 	pthread_mutex_unlock(&wind_mutex);
 }
 
-void pb_depth_share_shutdown(void)
+void pb_model_share_shutdown(void)
 {
 	join_wind_downs(true);
 }
 
-void pb_depth_share_release(struct pb_depth_share *s, bool wait)
+void pb_model_share_release(struct pb_model_share *s, bool wait)
 {
 	if (!s)
 		return;
 
-	struct pb_depth_worker *stop = NULL;
+	struct pb_model_worker *stop = NULL;
 	pthread_mutex_lock(&hub_mutex);
 	struct entry *e = s->entry;
-	pb_depth_worker_remove_consumer(e->worker, s->consumer);
+	pb_model_worker_remove_consumer(e->worker, s->consumer);
 	if (--e->users == 0) {
 		struct entry **pp = &hub;
 		while (*pp && *pp != e)
@@ -158,7 +158,7 @@ void pb_depth_share_release(struct pb_depth_share *s, bool wait)
 	bfree(s);
 
 	if (stop && wait) {
-		pb_depth_worker_destroy(stop);
+		pb_model_worker_destroy(stop);
 	} else if (stop) {
 		join_wind_downs(false);
 		struct wind_down *wd = bzalloc(sizeof(*wd));
@@ -171,23 +171,23 @@ void pb_depth_share_release(struct pb_depth_share *s, bool wait)
 		}
 		pthread_mutex_unlock(&wind_mutex);
 		if (wd) {
-			pb_depth_worker_destroy(stop);
+			pb_model_worker_destroy(stop);
 			bfree(wd);
 		}
 	}
 }
 
-struct pb_depth_worker *pb_depth_share_worker(const struct pb_depth_share *s)
+struct pb_model_worker *pb_model_share_worker(const struct pb_model_share *s)
 {
 	return s->entry->worker;
 }
 
-int pb_depth_share_consumer(const struct pb_depth_share *s)
+int pb_model_share_consumer(const struct pb_model_share *s)
 {
 	return s->consumer;
 }
 
-int pb_depth_share_users(const struct pb_depth_share *s)
+int pb_model_share_users(const struct pb_model_share *s)
 {
 	pthread_mutex_lock(&hub_mutex);
 	const int users = s->entry->users;

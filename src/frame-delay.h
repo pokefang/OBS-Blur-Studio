@@ -10,7 +10,7 @@
 
 /*
  * Holds the picture back by a fixed number of frames, so it can be shown
- * with the matte (or depth) made from that very frame instead of a newer
+ * with the matte made from that very frame instead of a newer
  * picture with a mask that trails it. The filter's input is copied into a
  * small ring of full resolution textures each video frame.
  *

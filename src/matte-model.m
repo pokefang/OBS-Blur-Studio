@@ -16,10 +16,10 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "depth-model.h"
+#include "matte-model.h"
 
 #if !__has_feature(objc_arc)
-#error "depth-model.m needs ARC (-fobjc-arc)"
+#error "matte-model.m needs ARC (-fobjc-arc)"
 #endif
 
 /* RobustVideoMatting: besides the image "src", the model takes four
@@ -27,7 +27,7 @@
  * r1o..r4o. Zero states start a new sequence. */
 #define NUM_STATES 4
 
-struct pb_depth_model {
+struct pb_matte_model {
 	void *model; /* MLModel, retained through CFBridgingRetain */
 	void *input_name;
 	void *output_name;
@@ -69,14 +69,14 @@ static bool read_output(CVPixelBufferRef buf, uint32_t w, uint32_t h, float *out
 /* ------------------------------------------------------------------------- */
 /* Recurrent matte                                                            */
 
-static void set_state(struct pb_depth_model *m, int i, MLFeatureValue *v)
+static void set_state(struct pb_matte_model *m, int i, MLFeatureValue *v)
 {
 	if (m->state[i])
 		CFBridgingRelease(m->state[i]);
 	m->state[i] = (void *)CFBridgingRetain(v);
 }
 
-static bool setup_states(struct pb_depth_model *m, MLModelDescription *desc)
+static bool setup_states(struct pb_matte_model *m, MLModelDescription *desc)
 {
 	for (int i = 0; i < NUM_STATES; i++) {
 		NSString *iname = [NSString stringWithFormat:@"r%di", i + 1];
@@ -106,7 +106,7 @@ static bool setup_states(struct pb_depth_model *m, MLModelDescription *desc)
 
 /* One matte step on the image in m->input. Keeps the new states for the
  * next frame. */
-static bool matte_run(struct pb_depth_model *m, float *out)
+static bool matte_run(struct pb_matte_model *m, float *out)
 {
 	MLModel *model = (__bridge MLModel *)m->model;
 	NSString *in_name = (__bridge NSString *)m->input_name;
@@ -140,7 +140,7 @@ static bool matte_run(struct pb_depth_model *m, float *out)
 	return true;
 }
 
-struct pb_depth_model *pb_depth_model_create(const char *path, enum pb_compute_units units, char *err,
+struct pb_matte_model *pb_matte_model_create(const char *path, enum pb_compute_units units, char *err,
 					     size_t err_size)
 {
 	@autoreleasepool {
@@ -168,7 +168,7 @@ struct pb_depth_model *pb_depth_model_create(const char *path, enum pb_compute_u
 		}
 
 		MLImageConstraint *ic = in.imageConstraint;
-		struct pb_depth_model *m = calloc(1, sizeof(*m));
+		struct pb_matte_model *m = calloc(1, sizeof(*m));
 		m->width = (uint32_t)ic.pixelsWide;
 		m->height = (uint32_t)ic.pixelsHigh;
 
@@ -186,7 +186,7 @@ struct pb_depth_model *pb_depth_model_create(const char *path, enum pb_compute_u
 		m->output_name = (void *)CFBridgingRetain(out.name);
 
 		if (!setup_states(m, desc)) {
-			pb_depth_model_destroy(m);
+			pb_matte_model_destroy(m);
 			set_err(err, err_size, @"the matte model does not have recurrent states r1i..r4i and r1o..r4o");
 			return NULL;
 		}
@@ -194,7 +194,7 @@ struct pb_depth_model *pb_depth_model_create(const char *path, enum pb_compute_u
 	}
 }
 
-void pb_depth_model_destroy(struct pb_depth_model *m)
+void pb_matte_model_destroy(struct pb_matte_model *m)
 {
 	if (!m)
 		return;
@@ -217,7 +217,7 @@ void pb_depth_model_destroy(struct pb_depth_model *m)
 	free(m);
 }
 
-void pb_depth_model_reset(struct pb_depth_model *m)
+void pb_matte_model_reset(struct pb_matte_model *m)
 {
 	@autoreleasepool {
 		for (int i = 0; i < NUM_STATES; i++)
@@ -225,7 +225,7 @@ void pb_depth_model_reset(struct pb_depth_model *m)
 	}
 }
 
-void pb_depth_model_size(const struct pb_depth_model *m, uint32_t *width, uint32_t *height)
+void pb_matte_model_size(const struct pb_matte_model *m, uint32_t *width, uint32_t *height)
 {
 	*width = m->width;
 	*height = m->height;
@@ -263,7 +263,7 @@ static bool read_output(CVPixelBufferRef buf, uint32_t w, uint32_t h, float *out
 	return ok;
 }
 
-bool pb_depth_model_run(struct pb_depth_model *m, const uint8_t *bgra, uint32_t linesize, float *out)
+bool pb_matte_model_run(struct pb_matte_model *m, const uint8_t *bgra, uint32_t linesize, float *out)
 {
 	@autoreleasepool {
 		if (CVPixelBufferLockBaseAddress(m->input, 0) != kCVReturnSuccess)

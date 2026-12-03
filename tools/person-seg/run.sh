@@ -1,7 +1,7 @@
 #!/bin/bash
 # Person cutout bench: Apple Vision person segmentation (fast, balanced,
 # accurate) against RobustVideoMatting on Core ML, for a live key that does
-# not trail the subject the way depth does.
+# not trail the subject.
 #
 #   PY=venv/bin/python tools/person-seg/run.sh webcam_still.png out_dir [rvm.mlpackage ...]
 #
@@ -11,7 +11,7 @@
 #    mirror image. Fresh noise on every frame.
 # 2. Times each candidate frame by frame (segbench bench), then plays the
 #    sequence at 30 fps with the model on its own thread, the way the
-#    plugin's depth worker does, with the frame reaching the model one
+#    plugin's model worker does, with the frame reaching the model one
 #    frame late like the plugin's readback (segbench live ... 1).
 # 3. Prints lag, flicker and agreement (measure.py; GF=1 adds the guided
 #    filter refinements).

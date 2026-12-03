@@ -8,7 +8,7 @@
  * (at your option) any later version.
  */
 
-#include "depth-worker.h"
+#include "model-worker.h"
 #include "person-track.h"
 
 #include <obs-module.h>
@@ -60,7 +60,7 @@ struct consumer {
 	float out_cx, out_cy;
 };
 
-struct pb_depth_worker {
+struct pb_model_worker {
 	pthread_t thread;
 	bool thread_started;
 	os_sem_t *wake;
@@ -78,9 +78,9 @@ struct pb_depth_worker {
 	bool in_fresh;
 	uint64_t claimed_frame;
 
-	/* Consumers and their newest depth maps. */
+	/* Consumers and their newest mattes. */
 	pthread_mutex_t out_mutex;
-	struct consumer consumers[PB_DEPTH_MAX_CONSUMERS];
+	struct consumer consumers[PB_MODEL_MAX_CONSUMERS];
 
 	volatile long ms_x100;
 	volatile long start_age_x100; /* frame age when the model starts on it */
@@ -109,7 +109,7 @@ static void free_consumer(struct consumer *c)
 }
 
 /* The newest tracker result, if there is one. */
-static uint64_t latest_track(struct pb_depth_worker *w, struct pb_track_result *r)
+static uint64_t latest_track(struct pb_model_worker *w, struct pb_track_result *r)
 {
 	pthread_mutex_lock(&w->track_mutex);
 	const uint64_t t = w->track_time;
@@ -122,16 +122,16 @@ static uint64_t latest_track(struct pb_depth_worker *w, struct pb_track_result *
 /* Runs each consumer's subject lock on one model result. The slow part runs
  * without the lock, on state only this thread touches. `cut` starts every
  * subject lock over. */
-static void post_consumers(struct pb_depth_worker *w, const float *result, const uint8_t *frame, uint32_t mw,
+static void post_consumers(struct pb_model_worker *w, const float *result, const uint8_t *frame, uint32_t mw,
 			   uint32_t mh, uint64_t frame_time, bool cut)
 {
 	const size_t pixels = (size_t)mw * mh;
-	bool active[PB_DEPTH_MAX_CONSUMERS] = {0};
-	struct pb_lock_params lock[PB_DEPTH_MAX_CONSUMERS];
-	bool want_frame[PB_DEPTH_MAX_CONSUMERS];
+	bool active[PB_MODEL_MAX_CONSUMERS] = {0};
+	struct pb_lock_params lock[PB_MODEL_MAX_CONSUMERS];
+	bool want_frame[PB_MODEL_MAX_CONSUMERS];
 
 	pthread_mutex_lock(&w->out_mutex);
-	for (int i = 0; i < PB_DEPTH_MAX_CONSUMERS; i++) {
+	for (int i = 0; i < PB_MODEL_MAX_CONSUMERS; i++) {
 		struct consumer *c = &w->consumers[i];
 		if (c->removed)
 			free_consumer(c);
@@ -154,7 +154,7 @@ static void post_consumers(struct pb_depth_worker *w, const float *result, const
 	struct pb_track_result track;
 	const uint64_t track_time = latest_track(w, &track);
 
-	for (int i = 0; i < PB_DEPTH_MAX_CONSUMERS; i++) {
+	for (int i = 0; i < PB_MODEL_MAX_CONSUMERS; i++) {
 		if (!active[i])
 			continue;
 		struct consumer *c = &w->consumers[i];
@@ -170,7 +170,7 @@ static void post_consumers(struct pb_depth_worker *w, const float *result, const
 	}
 
 	pthread_mutex_lock(&w->out_mutex);
-	for (int i = 0; i < PB_DEPTH_MAX_CONSUMERS; i++) {
+	for (int i = 0; i < PB_MODEL_MAX_CONSUMERS; i++) {
 		struct consumer *c = &w->consumers[i];
 		if (!active[i] || c->removed)
 			continue;
@@ -191,11 +191,11 @@ static void post_consumers(struct pb_depth_worker *w, const float *result, const
 }
 
 /* Whether any consumer needs the person tracker. */
-static bool tracking_wanted(struct pb_depth_worker *w)
+static bool tracking_wanted(struct pb_model_worker *w)
 {
 	bool want = false;
 	pthread_mutex_lock(&w->out_mutex);
-	for (int i = 0; i < PB_DEPTH_MAX_CONSUMERS; i++) {
+	for (int i = 0; i < PB_MODEL_MAX_CONSUMERS; i++) {
 		const struct consumer *c = &w->consumers[i];
 		if (c->used && (c->lock.lock || c->lock.zone))
 			want = true;
@@ -206,7 +206,7 @@ static bool tracking_wanted(struct pb_depth_worker *w)
 
 static void *track_thread(void *data)
 {
-	struct pb_depth_worker *w = data;
+	struct pb_model_worker *w = data;
 	os_set_thread_name("fang-effects: person tracker");
 
 	struct pb_tracker *tracker = pb_tracker_create();
@@ -248,7 +248,7 @@ static void *track_thread(void *data)
 }
 
 /* Hands a frame to the tracker thread, which works on the newest one. */
-static void track_submit(struct pb_depth_worker *w, const uint8_t *frame, uint64_t frame_time)
+static void track_submit(struct pb_model_worker *w, const uint8_t *frame, uint64_t frame_time)
 {
 	pthread_mutex_lock(&w->track_mutex);
 	memcpy(w->track_frame, frame, (size_t)w->width * w->height * 4);
@@ -279,22 +279,22 @@ static void thumbnail(const uint8_t *bgra, uint32_t w, uint32_t h, float *thumb)
 
 static void *worker_thread(void *data)
 {
-	struct pb_depth_worker *w = data;
-	os_set_thread_name("fang-effects: depth");
+	struct pb_model_worker *w = data;
+	os_set_thread_name("fang-effects: model");
 
 	char err[512] = {0};
-	struct pb_depth_model *model =
-		w->model_path ? pb_depth_model_create(w->model_path, w->units, err, sizeof(err)) : NULL;
+	struct pb_matte_model *model =
+		w->model_path ? pb_matte_model_create(w->model_path, w->units, err, sizeof(err)) : NULL;
 	if (!model) {
 		blog(LOG_WARNING, "[fang-effects] Could not load the model %s: %s",
 		     w->model_path ? w->model_path : "(not installed)",
 		     w->model_path ? err : "run its fetch script in tools/ and rebuild");
-		os_atomic_set_long(&w->state, PB_DEPTH_FAILED);
+		os_atomic_set_long(&w->state, PB_MODEL_FAILED);
 		return NULL;
 	}
 
 	uint32_t mw, mh;
-	pb_depth_model_size(model, &mw, &mh);
+	pb_matte_model_size(model, &mw, &mh);
 	const size_t pixels = (size_t)mw * mh;
 
 	pthread_mutex_lock(&w->in_mutex);
@@ -313,7 +313,7 @@ static void *worker_thread(void *data)
 	int thumb_cur = 0;
 	bool have_thumb = false;
 
-	os_atomic_set_long(&w->state, PB_DEPTH_READY);
+	os_atomic_set_long(&w->state, PB_MODEL_READY);
 	const char *name = strrchr(w->model_path, '/');
 	const char *units = "automatic";
 	if (w->units == PB_COMPUTE_GPU)
@@ -344,7 +344,7 @@ static void *worker_thread(void *data)
 			continue;
 		bool cut = false;
 		if (last_start && start - last_start > STREAM_RESET_NS) {
-			pb_depth_model_reset(model);
+			pb_matte_model_reset(model);
 			cut = true;
 		}
 		/* A scene cut starts a new matte sequence, so the old scene does
@@ -356,7 +356,7 @@ static void *worker_thread(void *data)
 			for (int i = 0; i < THUMB_W * THUMB_H; i++)
 				diff += fabsf(thumb[thumb_cur][i] - thumb[thumb_cur ^ 1][i]);
 			if (diff / (THUMB_W * THUMB_H) > CUT_LEVEL) {
-				pb_depth_model_reset(model);
+				pb_matte_model_reset(model);
 				cut = true;
 				blog(LOG_DEBUG, "[fang-effects] Scene cut (change %.3f): new matte sequence",
 				     diff / (THUMB_W * THUMB_H));
@@ -372,7 +372,7 @@ static void *worker_thread(void *data)
 			os_atomic_set_long(&w->start_age_x100, (long)(avg_age * 100.0f));
 		}
 
-		if (!pb_depth_model_run(model, frame, mw * 4, alpha))
+		if (!pb_matte_model_run(model, frame, mw * 4, alpha))
 			continue;
 
 		const float ms = (float)(os_gettime_ns() - start) / 1e6f;
@@ -388,13 +388,13 @@ static void *worker_thread(void *data)
 	}
 	bfree(frame);
 	bfree(alpha);
-	pb_depth_model_destroy(model);
+	pb_matte_model_destroy(model);
 	return NULL;
 }
 
-struct pb_depth_worker *pb_depth_worker_create(const char *model_path, enum pb_compute_units units)
+struct pb_model_worker *pb_model_worker_create(const char *model_path, enum pb_compute_units units)
 {
-	struct pb_depth_worker *w = bzalloc(sizeof(*w));
+	struct pb_model_worker *w = bzalloc(sizeof(*w));
 	w->model_path = model_path ? bstrdup(model_path) : NULL;
 	w->units = units;
 	pthread_mutex_init(&w->in_mutex, NULL);
@@ -406,11 +406,11 @@ struct pb_depth_worker *pb_depth_worker_create(const char *model_path, enum pb_c
 	if (pthread_create(&w->thread, NULL, worker_thread, w) == 0)
 		w->thread_started = true;
 	else
-		w->state = PB_DEPTH_FAILED;
+		w->state = PB_MODEL_FAILED;
 	return w;
 }
 
-void pb_depth_worker_destroy(struct pb_depth_worker *w)
+void pb_model_worker_destroy(struct pb_model_worker *w)
 {
 	if (!w)
 		return;
@@ -424,7 +424,7 @@ void pb_depth_worker_destroy(struct pb_depth_worker *w)
 	pthread_mutex_destroy(&w->in_mutex);
 	pthread_mutex_destroy(&w->out_mutex);
 	pthread_mutex_destroy(&w->track_mutex);
-	for (int i = 0; i < PB_DEPTH_MAX_CONSUMERS; i++)
+	for (int i = 0; i < PB_MODEL_MAX_CONSUMERS; i++)
 		free_consumer(&w->consumers[i]);
 	bfree(w->in_frame);
 	bfree(w->track_frame);
@@ -432,12 +432,12 @@ void pb_depth_worker_destroy(struct pb_depth_worker *w)
 	bfree(w);
 }
 
-enum pb_depth_state pb_depth_worker_state(struct pb_depth_worker *w)
+enum pb_model_state pb_model_worker_state(struct pb_model_worker *w)
 {
-	return (enum pb_depth_state)os_atomic_load_long(&w->state);
+	return (enum pb_model_state)os_atomic_load_long(&w->state);
 }
 
-void pb_depth_worker_size(struct pb_depth_worker *w, uint32_t *width, uint32_t *height)
+void pb_model_worker_size(struct pb_model_worker *w, uint32_t *width, uint32_t *height)
 {
 	pthread_mutex_lock(&w->in_mutex);
 	*width = w->width;
@@ -445,11 +445,11 @@ void pb_depth_worker_size(struct pb_depth_worker *w, uint32_t *width, uint32_t *
 	pthread_mutex_unlock(&w->in_mutex);
 }
 
-int pb_depth_worker_add_consumer(struct pb_depth_worker *w)
+int pb_model_worker_add_consumer(struct pb_model_worker *w)
 {
 	int id = -1;
 	pthread_mutex_lock(&w->out_mutex);
-	for (int i = 0; i < PB_DEPTH_MAX_CONSUMERS; i++) {
+	for (int i = 0; i < PB_MODEL_MAX_CONSUMERS; i++) {
 		struct consumer *c = &w->consumers[i];
 		/* A slot the worker has not freed yet is still busy. */
 		if (!c->used && !c->removed) {
@@ -462,9 +462,9 @@ int pb_depth_worker_add_consumer(struct pb_depth_worker *w)
 	return id;
 }
 
-void pb_depth_worker_remove_consumer(struct pb_depth_worker *w, int id)
+void pb_model_worker_remove_consumer(struct pb_model_worker *w, int id)
 {
-	if (id < 0 || id >= PB_DEPTH_MAX_CONSUMERS)
+	if (id < 0 || id >= PB_MODEL_MAX_CONSUMERS)
 		return;
 	pthread_mutex_lock(&w->out_mutex);
 	struct consumer *c = &w->consumers[id];
@@ -476,9 +476,9 @@ void pb_depth_worker_remove_consumer(struct pb_depth_worker *w, int id)
 	pthread_mutex_unlock(&w->out_mutex);
 }
 
-void pb_depth_worker_set_matte(struct pb_depth_worker *w, int id, const struct pb_lock_params *lock, bool want_frame)
+void pb_model_worker_set_matte(struct pb_model_worker *w, int id, const struct pb_lock_params *lock, bool want_frame)
 {
-	if (id < 0 || id >= PB_DEPTH_MAX_CONSUMERS)
+	if (id < 0 || id >= PB_MODEL_MAX_CONSUMERS)
 		return;
 	pthread_mutex_lock(&w->out_mutex);
 	w->consumers[id].lock = *lock;
@@ -486,7 +486,7 @@ void pb_depth_worker_set_matte(struct pb_depth_worker *w, int id, const struct p
 	pthread_mutex_unlock(&w->out_mutex);
 }
 
-bool pb_depth_worker_claim_frame(struct pb_depth_worker *w, uint64_t frame_time)
+bool pb_model_worker_claim_frame(struct pb_model_worker *w, uint64_t frame_time)
 {
 	pthread_mutex_lock(&w->in_mutex);
 	const bool first = w->claimed_frame != frame_time;
@@ -495,7 +495,7 @@ bool pb_depth_worker_claim_frame(struct pb_depth_worker *w, uint64_t frame_time)
 	return first;
 }
 
-void pb_depth_worker_submit(struct pb_depth_worker *w, const uint8_t *bgra, uint32_t linesize, uint64_t frame_time)
+void pb_model_worker_submit(struct pb_model_worker *w, const uint8_t *bgra, uint32_t linesize, uint64_t frame_time)
 {
 	pthread_mutex_lock(&w->in_mutex);
 	if (w->in_frame) {
@@ -509,10 +509,10 @@ void pb_depth_worker_submit(struct pb_depth_worker *w, const uint8_t *bgra, uint
 	os_sem_post(w->wake);
 }
 
-bool pb_depth_worker_fetch(struct pb_depth_worker *w, int id, uint64_t *seq, uint16_t *matte, uint64_t *frame_time,
-			   struct pb_depth_extra *extra)
+bool pb_model_worker_fetch(struct pb_model_worker *w, int id, uint64_t *seq, uint16_t *matte, uint64_t *frame_time,
+			   struct pb_model_extra *extra)
 {
-	if (id < 0 || id >= PB_DEPTH_MAX_CONSUMERS)
+	if (id < 0 || id >= PB_MODEL_MAX_CONSUMERS)
 		return false;
 	bool got = false;
 	pthread_mutex_lock(&w->out_mutex);
@@ -537,9 +537,9 @@ bool pb_depth_worker_fetch(struct pb_depth_worker *w, int id, uint64_t *seq, uin
 	return got;
 }
 
-uint64_t pb_depth_worker_maps(struct pb_depth_worker *w, int id)
+uint64_t pb_model_worker_maps(struct pb_model_worker *w, int id)
 {
-	if (id < 0 || id >= PB_DEPTH_MAX_CONSUMERS)
+	if (id < 0 || id >= PB_MODEL_MAX_CONSUMERS)
 		return 0;
 	pthread_mutex_lock(&w->out_mutex);
 	const uint64_t maps = w->consumers[id].used ? w->consumers[id].out_seq : 0;
@@ -547,12 +547,12 @@ uint64_t pb_depth_worker_maps(struct pb_depth_worker *w, int id)
 	return maps;
 }
 
-float pb_depth_worker_ms(struct pb_depth_worker *w)
+float pb_model_worker_ms(struct pb_model_worker *w)
 {
 	return (float)os_atomic_load_long(&w->ms_x100) / 100.0f;
 }
 
-float pb_depth_worker_start_age_ms(struct pb_depth_worker *w)
+float pb_model_worker_start_age_ms(struct pb_model_worker *w)
 {
 	return (float)os_atomic_load_long(&w->start_age_x100) / 100.0f;
 }

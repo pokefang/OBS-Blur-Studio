@@ -29,16 +29,16 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE PLUGIN_VERSION="${PROJECT_VER
 if(APPLE)
   enable_language(OBJC)
   target_sources(${PROJECT_NAME} PRIVATE
-    src/depth-input.c
-    src/depth-input.h
-    src/depth-model.h
-    src/depth-model.m
-    src/depth-share.c
-    src/depth-share.h
-    src/depth-worker.c
-    src/depth-worker.h
     src/frame-delay.c
     src/frame-delay.h
+    src/matte-model.h
+    src/matte-model.m
+    src/model-input.c
+    src/model-input.h
+    src/model-share.c
+    src/model-share.h
+    src/model-worker.c
+    src/model-worker.h
     src/person-key-filter.c
     src/person-matte.c
     src/person-matte.h
@@ -46,7 +46,7 @@ if(APPLE)
     src/person-track.m
     src/subject-lock.c
     src/subject-lock.h)
-  set_source_files_properties(src/depth-model.m src/person-track.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  set_source_files_properties(src/matte-model.m src/person-track.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_link_libraries(${PROJECT_NAME} PRIVATE
     "-framework Foundation" "-framework CoreML" "-framework CoreVideo" "-framework Accelerate"
     "-framework Vision")
